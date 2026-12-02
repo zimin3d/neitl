@@ -138,7 +138,7 @@ class FavoritesBlockController(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
-                if (rIdx < rows.lastIndex || expandedFolderId != null) lp.bottomMargin = ui.dp(6)
+                if (rIdx < rows.lastIndex || expandedFolderId != null) lp.bottomMargin = ui.dp(8)
                 layoutParams = lp
             }
 
@@ -176,7 +176,8 @@ class FavoritesBlockController(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = ui.chipBg()
-            setPadding(ui.dp(10), ui.dp(9), ui.dp(10), ui.dp(9))
+            minimumHeight = ui.dp(48)
+            setPadding(ui.dp(11), ui.dp(13), ui.dp(11), ui.dp(13))
             val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             if (addEndMargin) lp.marginEnd = ui.dp(6)
             layoutParams = lp
@@ -194,7 +195,7 @@ class FavoritesBlockController(
             setImageResource(R.drawable.ic_folder)
             setColorFilter(ui.theme.textPrimary)
             scaleType = ImageView.ScaleType.FIT_CENTER
-            layoutParams = LinearLayout.LayoutParams(ui.dp(20), ui.dp(20)).apply {
+            layoutParams = LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)).apply {
                 marginEnd = ui.dp(8)
             }
         }
@@ -218,7 +219,8 @@ class FavoritesBlockController(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = ui.chipBg()
-            setPadding(ui.dp(10), ui.dp(9), ui.dp(10), ui.dp(9))
+            minimumHeight = ui.dp(48)
+            setPadding(ui.dp(11), ui.dp(13), ui.dp(11), ui.dp(13))
             val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             if (addEndMargin) lp.marginEnd = ui.dp(6)
             layoutParams = lp
@@ -231,7 +233,7 @@ class FavoritesBlockController(
         if (showIcons) {
             val icon = ImageView(ctx).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
-                layoutParams = LinearLayout.LayoutParams(ui.dp(20), ui.dp(20)).apply {
+                layoutParams = LinearLayout.LayoutParams(ui.dp(22), ui.dp(22)).apply {
                     marginEnd = ui.dp(8)
                 }
             }
@@ -330,7 +332,7 @@ class FavoritesBlockController(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
-                if (rIdx < rows.lastIndex) lp.bottomMargin = ui.dp(6)
+                if (rIdx < rows.lastIndex) lp.bottomMargin = ui.dp(8)
                 layoutParams = lp
             }
             rowItems.forEachIndexed { cIdx, app ->
