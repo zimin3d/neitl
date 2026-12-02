@@ -3,6 +3,7 @@
     <string name="app_name">NEITL</string>
     <string name="notification_service_label">NEITL Уведомления и Медиа</string>
     <string name="settings_title">НАСТРОЙКИ</string>
+    <string name="dialer_title">ТЕЛЕФОН</string>
     <string name="search_hint">поиск приложений или 2+2...</string>
     <string name="drawer_search_hint">фильтр приложений...</string>
     <string name="note_hint">новая заметка...</string>

@@ -90,3 +90,28 @@ data class SystemSnapshot(
     val storageTotalGb: Float,
     val networkLabel: String
 )
+
+data class ContactEntry(
+    val id: Long,
+    val lookupKey: String,
+    val name: String,
+    val number: String,
+    val normalizedNumber: String,
+    val starred: Boolean = false
+)
+
+enum class CallDirection {
+    INCOMING,
+    OUTGOING,
+    MISSED,
+    OTHER
+}
+
+data class CallLogEntry(
+    val id: Long,
+    val number: String,
+    val cachedName: String,
+    val direction: CallDirection,
+    val timestampMillis: Long,
+    val durationSec: Long
+)

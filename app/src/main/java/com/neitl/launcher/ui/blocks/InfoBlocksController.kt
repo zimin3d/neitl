@@ -20,6 +20,7 @@ import com.neitl.launcher.data.SystemSnapshot
 import com.neitl.launcher.provider.CalendarProvider
 import com.neitl.launcher.provider.MediaProvider
 import com.neitl.launcher.provider.SystemStatusProvider
+import com.neitl.launcher.ui.DialerActivity
 import com.neitl.launcher.ui.SettingsActivity
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -134,8 +135,23 @@ class InfoBlocksController(
         left.addView(clockView)
         left.addView(metaRow)
 
+        val btnDialer = TextView(ctx).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 11.5f
+            text = "ТЕЛ"
+            contentDescription = "Телефон и контакты"
+            gravity = Gravity.CENTER
+            background = ui.chipBg()
+            setTextColor(ui.color(R.color.text_primary))
+            layoutParams = LinearLayout.LayoutParams(ui.dp(48), ui.dp(48))
+            setOnClickListener {
+                ctx.startActivity(Intent(ctx, DialerActivity::class.java))
+            }
+        }
         val btnDrawer = ui.makeIconChipButton(R.drawable.ic_menu, "Все приложения") {
             onOpenDrawer()
+        }.apply {
+            (layoutParams as LinearLayout.LayoutParams).marginStart = ui.dp(8)
         }
         val btnSettings = ui.makeIconChipButton(R.drawable.ic_settings, "Настройки") {
             ctx.startActivity(Intent(ctx, SettingsActivity::class.java))
@@ -144,6 +160,7 @@ class InfoBlocksController(
         }
 
         root.addView(left)
+        root.addView(btnDialer)
         root.addView(btnDrawer)
         root.addView(btnSettings)
         return root
