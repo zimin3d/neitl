@@ -87,9 +87,12 @@ class PatternLockView(context: Context) : View(context) {
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val w = MeasureSpec.getSize(widthMeasureSpec)
         val maxSide = (240 * dp).toInt()
-        val side = w.coerceAtMost(maxSide).coerceAtLeast((180 * dp).toInt())
+        val wMode = MeasureSpec.getMode(widthMeasureSpec)
+        val hMode = MeasureSpec.getMode(heightMeasureSpec)
+        val availW = if (wMode == MeasureSpec.UNSPECIFIED) maxSide else MeasureSpec.getSize(widthMeasureSpec)
+        val availH = if (hMode == MeasureSpec.UNSPECIFIED) maxSide else MeasureSpec.getSize(heightMeasureSpec)
+        val side = minOf(availW, availH, maxSide).coerceAtLeast((110 * dp).toInt())
         setMeasuredDimension(side, side)
     }
 
@@ -122,9 +125,10 @@ class PatternLockView(context: Context) : View(context) {
             canvas.drawLine(dotCentersX[last], dotCentersY[last], fingerX, fingerY, lp)
         }
 
-        // 9 dots
-        val dotR = 5.5f * dp
-        val ringR = 16f * dp
+        // 9 dots (scale radius cleanly on compact/landscape screens)
+        val cellSize = minOf(width, height) / 3f
+        val ringR = (cellSize * 0.24f).coerceAtMost(16f * dp).coerceAtLeast(8f * dp)
+        val dotR = (cellSize * 0.085f).coerceAtMost(5.5f * dp).coerceAtLeast(3.5f * dp)
         for (i in 0 until 9) {
             val cx = dotCentersX[i]
             val cy = dotCentersY[i]

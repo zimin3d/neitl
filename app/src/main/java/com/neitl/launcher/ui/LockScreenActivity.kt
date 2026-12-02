@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.graphics.Typeface
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -25,6 +26,7 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -110,21 +112,36 @@ class LockScreenActivity : AppCompatActivity() {
         buildUi()
         setContentView(rootView)
 
-        ViewCompat.setOnApplyWindowInsetsListener(rootView) { v, insets ->
+        applyRootPadding(0, 0, 0, 0)
+        ViewCompat.setOnApplyWindowInsetsListener(rootView) { _, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
-            val w = resources.configuration.screenWidthDp
-            val hPad = when {
-                w >= 600 -> ((w - 480) / 2).coerceAtLeast(32)
-                w <= 340 -> 14
-                else -> 22
-            }
-            val topPad = if (w <= 340) 14 else 26
-            val botPad = if (w <= 340) 12 else 20
-            v.setPadding(bars.left + dp(hPad), bars.top + dp(topPad), bars.right + dp(hPad), bars.bottom + dp(botPad))
+            applyRootPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
+        ViewCompat.requestApplyInsets(rootView)
+    }
+
+    private fun applyRootPadding(barsLeft: Int, barsTop: Int, barsRight: Int, barsBottom: Int) {
+        val cfg = resources.configuration
+        val w = cfg.screenWidthDp
+        val isLand = cfg.orientation == Configuration.ORIENTATION_LANDSCAPE || cfg.screenWidthDp > cfg.screenHeightDp
+        val shortH = cfg.screenHeightDp < 460
+        val hPad = when {
+            isLand && shortH -> 14
+            w >= 600 && !isLand -> ((w - 480) / 2).coerceAtLeast(32)
+            w <= 340 -> 14
+            else -> 20
+        }
+        val topPad = if (shortH || w <= 340) 8 else 22
+        val botPad = if (shortH || w <= 340) 8 else 18
+        rootView.setPadding(
+            barsLeft + dp(hPad),
+            barsTop + dp(topPad),
+            barsRight + dp(hPad),
+            barsBottom + dp(botPad)
+        )
     }
 
     override fun onResume() {
@@ -235,11 +252,14 @@ class LockScreenActivity : AppCompatActivity() {
     }
 
     private fun buildUi() {
-        val compact = resources.configuration.screenWidthDp <= 340
+        val cfg = resources.configuration
+        val compact = cfg.screenWidthDp <= 340
+        val isLandscape = cfg.orientation == Configuration.ORIENTATION_LANDSCAPE || cfg.screenWidthDp > cfg.screenHeightDp
+        val shortH = cfg.screenHeightDp < 460
         val needsInput = lockType != LockType.SWIPE
 
         rootView = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+            orientation = if (isLandscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             setBackgroundColor(color(R.color.bg_black))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -251,6 +271,8 @@ class LockScreenActivity : AppCompatActivity() {
         clockView = TextView(this).apply {
             typeface = Typeface.MONOSPACE
             textSize = when {
+                isLandscape && shortH -> 34f
+                isLandscape -> 42f
                 compact && needsInput -> 38f
                 compact -> 48f
                 needsInput -> 48f
@@ -263,18 +285,18 @@ class LockScreenActivity : AppCompatActivity() {
         val metaRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(3), 0, dp(8))
+            setPadding(0, dp(2), 0, dp(if (shortH) 4 else 8))
         }
 
         dateView = TextView(this).apply {
             typeface = Typeface.MONOSPACE
-            textSize = if (compact) 12f else 13.5f
+            textSize = if (compact || shortH) 11.5f else 13.5f
             setTextColor(color(R.color.text_secondary))
         }
 
         batteryView = TextView(this).apply {
             typeface = Typeface.MONOSPACE
-            textSize = if (compact) 12f else 13f
+            textSize = if (compact || shortH) 11.5f else 13f
             setPadding(dp(10), 0, 0, 0)
             setTextColor(color(R.color.text_muted))
         }
@@ -284,11 +306,11 @@ class LockScreenActivity : AppCompatActivity() {
 
         nextEventView = TextView(this).apply {
             typeface = Typeface.MONOSPACE
-            textSize = 12f
+            textSize = if (shortH) 11f else 12f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             setTextColor(color(R.color.text_secondary))
-            setPadding(0, 0, 0, dp(8))
+            setPadding(0, 0, 0, dp(if (shortH) 4 else 8))
             visibility = View.GONE
         }
 
@@ -297,13 +319,13 @@ class LockScreenActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = chipBg()
-            setPadding(dp(10), dp(6), dp(4), dp(6))
+            setPadding(dp(10), dp(4), dp(4), dp(4))
             visibility = View.GONE
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
-            lp.bottomMargin = dp(8)
+            lp.bottomMargin = dp(if (shortH) 4 else 8)
             layoutParams = lp
         }
 
@@ -324,32 +346,68 @@ class LockScreenActivity : AppCompatActivity() {
         mediaBox.addView(mediaPlayBtn)
         mediaBox.addView(btnNext)
 
-        // Notifications list (compact when PIN/Pattern is visible)
+        // Scrollable notifications list so it never pushes unlock controls off-screen
         notifContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val notifScroll = ScrollView(this).apply {
+            overScrollMode = View.OVER_SCROLL_NEVER
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
                 1f
             )
+            addView(notifContainer)
         }
 
-        rootView.addView(clockView)
-        rootView.addView(metaRow)
-        rootView.addView(nextEventView)
-        rootView.addView(mediaBox)
-        rootView.addView(notifContainer)
-
-        // Unlock control area depending on LockType
-        when (lockType) {
-            LockType.SWIPE -> rootView.addView(buildSwipeUnlockBar())
-            LockType.PIN -> rootView.addView(buildPinPad(compact))
-            LockType.PATTERN -> rootView.addView(buildPatternArea())
-            LockType.PASSWORD -> rootView.addView(buildPasswordArea())
+        val unlockView = when (lockType) {
+            LockType.SWIPE -> buildSwipeUnlockBar()
+            LockType.PIN -> buildPinPad(compact || shortH, shortH)
+            LockType.PATTERN -> buildPatternArea(isLandscape, shortH)
+            LockType.PASSWORD -> buildPasswordArea()
         }
 
-        // Bottom quick actions: [ТЕЛ] [ФОН] [КАМ]
-        rootView.addView(buildQuickActionsRow())
+        val quickActions = buildQuickActionsRow(compact = shortH)
+
+        if (isLandscape) {
+            // 2-column horizontal split for landscape (e.g. 854x384):
+            // Left: clock/date/battery/media/notifications + quick actions
+            // Right: dynamically sized unlock panel centered with zero clipping
+            val leftCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                    marginEnd = dp(12)
+                }
+            }
+            leftCol.addView(clockView)
+            leftCol.addView(metaRow)
+            leftCol.addView(nextEventView)
+            leftCol.addView(mediaBox)
+            leftCol.addView(notifScroll)
+            leftCol.addView(quickActions)
+
+            val rightCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            }
+            rightCol.addView(unlockView)
+
+            rootView.addView(leftCol)
+            rootView.addView(rightCol)
+        } else {
+            rootView.addView(clockView)
+            rootView.addView(metaRow)
+            rootView.addView(nextEventView)
+            rootView.addView(mediaBox)
+            rootView.addView(notifScroll)
+            rootView.addView(unlockView)
+            rootView.addView(quickActions)
+        }
     }
 
     private fun buildSwipeUnlockBar(): View {
@@ -373,7 +431,7 @@ class LockScreenActivity : AppCompatActivity() {
         }
     }
 
-    private fun buildPinPad(compact: Boolean): View {
+    private fun buildPinPad(compact: Boolean, shortH: Boolean = false): View {
         val wrapper = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -381,18 +439,18 @@ class LockScreenActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = dp(8)
+                bottomMargin = dp(if (shortH) 0 else 8)
             }
         }
 
         val statusView = TextView(this).apply {
             typeface = Typeface.MONOSPACE
-            textSize = 18f
+            textSize = if (shortH) 15f else 18f
             letterSpacing = 0.25f
             gravity = Gravity.CENTER
             text = "PIN"
             setTextColor(color(R.color.text_secondary))
-            setPadding(0, dp(4), 0, dp(8))
+            setPadding(0, dp(2), 0, dp(if (shortH) 4 else 8))
         }
         wrapper.addView(statusView)
 
@@ -446,7 +504,14 @@ class LockScreenActivity : AppCompatActivity() {
             listOf("7", "8", "9"),
             listOf("⌫", "0", "OK")
         )
-        val btnHeight = dp(if (compact) 46 else 54)
+        val btnHeight = dp(
+            when {
+                shortH -> 38
+                compact -> 46
+                else -> 54
+            }
+        )
+        val rowGap = dp(if (shortH) 4 else 6)
 
         keys.forEachIndexed { rIdx, rowKeys ->
             val row = LinearLayout(this).apply {
@@ -455,7 +520,7 @@ class LockScreenActivity : AppCompatActivity() {
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    if (rIdx < keys.lastIndex) bottomMargin = dp(6)
+                    if (rIdx < keys.lastIndex) bottomMargin = rowGap
                 }
             }
             rowKeys.forEachIndexed { cIdx, key ->
@@ -511,32 +576,41 @@ class LockScreenActivity : AppCompatActivity() {
         return wrapper
     }
 
-    private fun buildPatternArea(): View {
+    private fun buildPatternArea(isLandscape: Boolean = false, shortH: Boolean = false): View {
         val wrapper = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
+            gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                if (isLandscape) LinearLayout.LayoutParams.MATCH_PARENT else LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = dp(8)
+                if (!isLandscape) bottomMargin = dp(8)
             }
         }
 
         val hintView = TextView(this).apply {
             typeface = Typeface.MONOSPACE
-            textSize = 11.5f
+            textSize = if (shortH) 10.5f else 11.5f
             text = "НАРИСУЙТЕ ГРАФИЧЕСКИЙ КЛЮЧ"
+            gravity = Gravity.CENTER
             setTextColor(color(R.color.text_muted))
-            setPadding(0, dp(2), 0, dp(6))
+            setPadding(0, dp(2), 0, dp(if (shortH) 3 else 6))
         }
 
         val patternView = PatternLockView(this).apply {
             applyTheme(theme)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
+            layoutParams = if (isLandscape) {
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f
+                )
+            } else {
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
         }
         patternView.onPatternComplete = { seq ->
             if (!isVerifying) {
@@ -670,7 +744,8 @@ class LockScreenActivity : AppCompatActivity() {
         return wrapper
     }
 
-    private fun buildQuickActionsRow(): View {
+    private fun buildQuickActionsRow(compact: Boolean = false): View {
+        val btnH = dp(if (compact) 36 else 42)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -679,18 +754,18 @@ class LockScreenActivity : AppCompatActivity() {
             )
         }
 
-        val phoneBtn = makeQuickBtn("ТЕЛ", "Телефон", true) {
+        val phoneBtn = makeQuickBtn("ТЕЛ", "Телефон", btnH, true) {
             try {
                 startActivity(Intent(Intent.ACTION_DIAL).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             } catch (_: Exception) {
             }
         }
 
-        torchBtn = makeQuickBtn("ФОН", "Фонарик", true) {
+        torchBtn = makeQuickBtn("ФОН", "Фонарик", btnH, true) {
             toggleTorch()
         }
 
-        val camBtn = makeQuickBtn("КАМ", "Камера", false) {
+        val camBtn = makeQuickBtn("КАМ", "Камера", btnH, false) {
             try {
                 startActivity(
                     Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
@@ -720,17 +795,17 @@ class LockScreenActivity : AppCompatActivity() {
         }
     }
 
-    private fun makeQuickBtn(label: String, desc: String, addMargin: Boolean, onClick: () -> Unit): TextView {
+    private fun makeQuickBtn(label: String, desc: String, heightPx: Int, addMargin: Boolean, onClick: () -> Unit): TextView {
         return TextView(this).apply {
             typeface = Typeface.MONOSPACE
             textSize = 11.5f
             text = label
             contentDescription = desc
             gravity = Gravity.CENTER
-            minHeight = dp(42)
+            minHeight = heightPx
             background = chipBg()
             setTextColor(color(R.color.text_secondary))
-            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply {
+            layoutParams = LinearLayout.LayoutParams(0, heightPx, 1f).apply {
                 if (addMargin) marginEnd = dp(6)
             }
             setOnClickListener { onClick() }
