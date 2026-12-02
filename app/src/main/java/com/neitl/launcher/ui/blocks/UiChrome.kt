@@ -92,14 +92,24 @@ class UiChrome(
         return row to tv
     }
 
-    fun makeIconChipButton(iconRes: Int, description: String, onClick: () -> Unit): ImageButton {
+    fun attachPressScale(view: View) {
+        ThemeManager.attachPressScale(view)
+    }
+
+    fun makeIconChipButton(
+        iconRes: Int,
+        description: String,
+        sizeDp: Int = 48,
+        onClick: () -> Unit
+    ): ImageButton {
         return ImageButton(activity).apply {
             setImageResource(iconRes)
             setColorFilter(theme.textPrimary)
             scaleType = ImageView.ScaleType.CENTER
             contentDescription = description
             background = chipBg()
-            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+            layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+            attachPressScale(this)
             setOnClickListener { onClick() }
         }
     }

@@ -108,26 +108,36 @@ class DialerActivity : AppCompatActivity() {
         buildUi()
         setContentView(rootLayout)
 
-        ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { v, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { _, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
-            val cfg = resources.configuration
-            val w = cfg.screenWidthDp
-            val shortH = cfg.screenHeightDp < 460
-            val hPad = when {
-                w >= 640 && !shortH -> ((w - 520) / 2).coerceAtLeast(24)
-                w <= 340 -> 10
-                else -> 14
-            }
-            val vPad = if (shortH) 6 else 12
-            v.setPadding(bars.left + dp(hPad), bars.top + dp(vPad), bars.right + dp(hPad), bars.bottom + dp(vPad))
+            applyRootPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
+        ViewCompat.requestApplyInsets(rootLayout)
 
         handleDialIntent(intent)
         selectTab(activeTab)
         updateDialDisplay()
+    }
+
+    private fun applyRootPadding(barsLeft: Int, barsTop: Int, barsRight: Int, barsBottom: Int) {
+        val cfg = resources.configuration
+        val w = cfg.screenWidthDp
+        val shortH = cfg.screenHeightDp < 460
+        val hPad = when {
+            w >= 640 && !shortH -> ((w - 520) / 2).coerceAtLeast(24)
+            w <= 340 -> 12
+            else -> 16
+        }
+        val vPad = if (shortH) 8 else 12
+        rootLayout.setPadding(
+            barsLeft + dp(hPad),
+            barsTop + dp(vPad),
+            barsRight + dp(hPad),
+            barsBottom + dp(vPad)
+        )
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -241,6 +251,8 @@ class DialerActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.MATCH_PARENT
             )
         }
+        // Apply immediate default padding so Android 8.1 never renders 0px edge-to-edge bleed
+        applyRootPadding(0, 0, 0, 0)
 
         // Top header bar
         val topBar = LinearLayout(this).apply {
@@ -252,9 +264,12 @@ class DialerActivity : AppCompatActivity() {
             typeface = Typeface.MONOSPACE
             textSize = if (shortH) 11f else 12f
             text = "← НАЗАД"
+            gravity = Gravity.CENTER
+            minHeight = dp(44)
             setTextColor(theme.textPrimary)
             background = chipBg()
-            setPadding(dp(10), dp(if (shortH) 5 else 7), dp(10), dp(if (shortH) 5 else 7))
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            ThemeManager.attachPressScale(this)
             setOnClickListener { finish() }
         }
         val headerTitle = TextView(this).apply {
@@ -511,6 +526,7 @@ class DialerActivity : AppCompatActivity() {
                             true
                         }
                     }
+                    ThemeManager.attachPressScale(this)
                 }
                 val mainTv = TextView(this).apply {
                     typeface = Typeface.MONOSPACE
@@ -564,6 +580,7 @@ class DialerActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, btnH, 1.35f).apply {
                 marginEnd = dp(6)
             }
+            ThemeManager.attachPressScale(this)
             setOnClickListener {
                 val number = dialBuffer.toString().trim()
                 if (number.isEmpty()) {
@@ -589,6 +606,7 @@ class DialerActivity : AppCompatActivity() {
             background = chipBg()
             setTextColor(theme.textSecondary)
             layoutParams = LinearLayout.LayoutParams(0, btnH, 1f)
+            ThemeManager.attachPressScale(this)
             setOnClickListener {
                 val intent = Intent(ContactsContract.Intents.Insert.ACTION).apply {
                     type = ContactsContract.RawContacts.CONTENT_TYPE
@@ -812,6 +830,7 @@ class DialerActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, heightPx, 1f).apply {
                 if (addMargin) marginEnd = dp(6)
             }
+            ThemeManager.attachPressScale(this)
             setOnClickListener { onClick() }
         }
     }

@@ -74,10 +74,16 @@ class FavoritesBlockController(
             text = "[+папка]"
             contentDescription = "Создать папку"
             gravity = Gravity.CENTER
-            minHeight = ui.dp(40)
-            setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4))
+            minHeight = ui.dp(44)
+            setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4))
             background = ui.rowBg()
             setTextColor(ui.color(R.color.text_secondary))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = ui.dp(8)
+            }
             setOnClickListener { onCreateFolder() }
         }
 
@@ -88,7 +94,7 @@ class FavoritesBlockController(
             contentDescription = "Выбрать избранные приложения"
             gravity = Gravity.CENTER
             minWidth = ui.dp(44)
-            minHeight = ui.dp(40)
+            minHeight = ui.dp(44)
             background = ui.rowBg()
             setTextColor(ui.color(R.color.text_secondary))
             setOnClickListener { onPickFavorites() }
@@ -190,6 +196,7 @@ class FavoritesBlockController(
                 onFolderLongClick(folder)
                 true
             }
+            ui.attachPressScale(this)
         }
         val icon = ImageView(ctx).apply {
             setImageResource(R.drawable.ic_folder)
@@ -229,6 +236,7 @@ class FavoritesBlockController(
                 onAppLongClick(app)
                 true
             }
+            ui.attachPressScale(this)
         }
         if (showIcons) {
             val icon = ImageView(ctx).apply {

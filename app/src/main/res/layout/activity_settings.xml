@@ -27,10 +27,12 @@
                 android:id="@+id/btnBack"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:minHeight="44dp"
+                android:gravity="center"
                 android:background="@drawable/bg_chip"
                 android:fontFamily="monospace"
                 android:paddingHorizontal="12dp"
-                android:paddingVertical="6dp"
+                android:paddingVertical="8dp"
                 android:text="← НАЗАД"
                 android:textColor="@color/text_primary"
                 android:textSize="12sp" />

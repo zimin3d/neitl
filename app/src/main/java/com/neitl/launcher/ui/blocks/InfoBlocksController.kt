@@ -86,6 +86,10 @@ class InfoBlocksController(
     fun buildHeader(): View {
         val ctx = ui.activity
         val landscape = isTwoColumnProvider()
+        val narrow = ctx.resources.configuration.screenWidthDp <= 340
+        val chipSizeDp = if (narrow) 42 else 48
+        val chipGapDp = if (narrow) 6 else 8
+
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -95,14 +99,21 @@ class InfoBlocksController(
         val left = LinearLayout(ctx).apply {
             orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             if (landscape) gravity = Gravity.BOTTOM
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = ui.dp(if (narrow) 6 else 8)
+            }
             contentDescription = "Открыть часы"
             setOnClickListener { openClockApp() }
         }
 
         clockView = TextView(ctx).apply {
             typeface = Typeface.MONOSPACE
-            textSize = if (landscape) 34f else 38f
+            textSize = when {
+                landscape -> 34f
+                narrow -> 34f
+                else -> 38f
+            }
+            maxLines = 1
             setTextColor(ui.color(R.color.text_primary))
             includeFontPadding = false
         }
@@ -119,14 +130,17 @@ class InfoBlocksController(
 
         dateView = TextView(ctx).apply {
             typeface = Typeface.MONOSPACE
-            textSize = 12.5f
+            textSize = if (narrow) 11.5f else 12.5f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             setTextColor(ui.color(R.color.text_secondary))
         }
 
         headerBatteryView = TextView(ctx).apply {
             typeface = Typeface.MONOSPACE
-            textSize = 12.5f
-            setPadding(ui.dp(10), 0, 0, 0)
+            textSize = if (narrow) 11.5f else 12.5f
+            maxLines = 1
+            setPadding(ui.dp(if (narrow) 6 else 10), 0, 0, 0)
             setTextColor(ui.color(R.color.text_secondary))
         }
 
@@ -135,28 +149,18 @@ class InfoBlocksController(
         left.addView(clockView)
         left.addView(metaRow)
 
-        val btnDialer = TextView(ctx).apply {
-            typeface = Typeface.MONOSPACE
-            textSize = 11.5f
-            text = "ТЕЛ"
-            contentDescription = "Телефон и контакты"
-            gravity = Gravity.CENTER
-            background = ui.chipBg()
-            setTextColor(ui.color(R.color.text_primary))
-            layoutParams = LinearLayout.LayoutParams(ui.dp(48), ui.dp(48))
-            setOnClickListener {
-                ctx.startActivity(Intent(ctx, DialerActivity::class.java))
-            }
+        val btnDialer = ui.makeIconChipButton(R.drawable.ic_phone, "Телефон и контакты", chipSizeDp) {
+            ctx.startActivity(Intent(ctx, DialerActivity::class.java))
         }
-        val btnDrawer = ui.makeIconChipButton(R.drawable.ic_menu, "Все приложения") {
+        val btnDrawer = ui.makeIconChipButton(R.drawable.ic_menu, "Все приложения", chipSizeDp) {
             onOpenDrawer()
         }.apply {
-            (layoutParams as LinearLayout.LayoutParams).marginStart = ui.dp(8)
+            (layoutParams as LinearLayout.LayoutParams).marginStart = ui.dp(chipGapDp)
         }
-        val btnSettings = ui.makeIconChipButton(R.drawable.ic_settings, "Настройки") {
+        val btnSettings = ui.makeIconChipButton(R.drawable.ic_settings, "Настройки", chipSizeDp) {
             ctx.startActivity(Intent(ctx, SettingsActivity::class.java))
         }.apply {
-            (layoutParams as LinearLayout.LayoutParams).marginStart = ui.dp(8)
+            (layoutParams as LinearLayout.LayoutParams).marginStart = ui.dp(chipGapDp)
         }
 
         root.addView(left)
@@ -185,7 +189,7 @@ class InfoBlocksController(
 
     private fun applyBattery(snap: SystemSnapshot) {
         headerBatteryView?.apply {
-            text = if (snap.isCharging) "CHG ${snap.batteryPercent}%" else "${snap.batteryPercent}%"
+            text = if (snap.isCharging) "⚡${snap.batteryPercent}%" else "${snap.batteryPercent}%"
             setTextColor(
                 when {
                     snap.isCharging -> ui.color(R.color.accent_green)

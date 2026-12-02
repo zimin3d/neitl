@@ -40,6 +40,10 @@ class SearchBlockController(
         }
     }
 
+    fun clearFocus() {
+        searchInput?.clearFocus()
+    }
+
     fun clearIfActive(): Boolean {
         val input = searchInput ?: return false
         if (input.text.isNullOrEmpty()) return false

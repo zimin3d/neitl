@@ -126,6 +126,8 @@ class MainActivity : AppCompatActivity() {
 
         drawerLayout = findViewById(R.id.drawerLayout)
         feedContainer = findViewById(R.id.feedContainer)
+        feedContainer.isFocusable = true
+        feedContainer.isFocusableInTouchMode = true
         drawerSearch = findViewById(R.id.drawerSearch)
         drawerSearchClear = findViewById(R.id.drawerSearchClear)
         drawerCount = findViewById(R.id.drawerCount)
@@ -259,6 +261,8 @@ class MainActivity : AppCompatActivity() {
 
         refreshAllBlocks()
         updateDrawerList()
+        searchBlock.clearFocus()
+        feedContainer.requestFocus()
 
         mainHandler.removeCallbacks(systemTickRunnable)
         mainHandler.postDelayed(systemTickRunnable, 5000L)
@@ -377,15 +381,18 @@ class MainActivity : AppCompatActivity() {
     private fun setupInsets() {
         val feedScroll = findViewById<ScrollView>(R.id.feedScroll)
         val drawerPanel = findViewById<LinearLayout>(R.id.drawerPanel)
+        feedScroll.clipToPadding = false
+        feedScroll.setPadding(0, 0, 0, uiChrome.dp(16))
 
         ViewCompat.setOnApplyWindowInsetsListener(drawerLayout) { _, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
-            feedScroll.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            feedScroll.setPadding(bars.left, bars.top, bars.right, bars.bottom + uiChrome.dp(16))
             drawerPanel.setPadding(bars.left, bars.top, 0, bars.bottom)
             insets
         }
+        ViewCompat.requestApplyInsets(drawerLayout)
     }
 
     private fun setupDrawer() {

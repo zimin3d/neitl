@@ -472,15 +472,41 @@ class SettingsActivity : AppCompatActivity() {
                 setPadding((10 * dp).toInt(), (9 * dp).toInt(), (8 * dp).toInt(), (9 * dp).toInt())
             }
 
-            val toggle = TextView(this).apply {
-                typeface = Typeface.MONOSPACE
-                textSize = 13f
-                text = if (enabled) "[x] ${block.label}" else "[ ] ${block.label}"
-                setTextColor(if (enabled) theme.textPrimary else theme.textMuted)
+            val toggleRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = (44 * dp).toInt()
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 setOnClickListener {
                     prefs.setBlockEnabled(block, !enabled)
                     renderBlocks()
+                }
+            }
+
+            val checkCol = TextView(this).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 13f
+                text = if (enabled) "[x]" else "[ ]"
+                setTextColor(if (enabled) theme.accent else theme.textMuted)
+                layoutParams = LinearLayout.LayoutParams((34 * dp).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
+            }
+
+            val labelCol = TextView(this).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 13f
+                text = block.label
+                setTextColor(if (enabled) theme.textPrimary else theme.textMuted)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+
+            toggleRow.addView(checkCol)
+            toggleRow.addView(labelCol)
+
+            val vDiv = View(this).apply {
+                setBackgroundColor(theme.border)
+                layoutParams = LinearLayout.LayoutParams((1 * dp).toInt().coerceAtLeast(1), (24 * dp).toInt()).apply {
+                    marginStart = (8 * dp).toInt()
+                    marginEnd = (4 * dp).toInt()
                 }
             }
 
@@ -532,7 +558,8 @@ class SettingsActivity : AppCompatActivity() {
                 }
             }
 
-            row.addView(toggle)
+            row.addView(toggleRow)
+            row.addView(vDiv)
             row.addView(btnUp)
             row.addView(btnDown)
             blocksContainer.addView(row)
