@@ -238,7 +238,7 @@
             android:letterSpacing="0.08"
             android:paddingTop="16dp"
             android:paddingBottom="8dp"
-            android:text="ОБНОВЛЕНИЯ"
+            android:text="ОБНОВЛЕНИЯ NEITL"
             android:textColor="@color/text_secondary"
             android:textSize="11sp" />
 
@@ -246,20 +246,29 @@
             android:id="@+id/btnCheckUpdate"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:minHeight="44dp"
+            android:gravity="center_vertical"
             android:background="@drawable/bg_chip"
             android:fontFamily="monospace"
             android:paddingHorizontal="12dp"
-            android:paddingVertical="11dp"
-            android:text="[→] Проверить обновления"
+            android:paddingVertical="10dp"
+            android:text="[ПРОВЕРИТЬ ВСЕ]"
             android:textColor="@color/text_primary"
             android:textSize="13sp" />
+
+        <LinearLayout
+            android:id="@+id/suiteAppsContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
 
         <TextView
             android:id="@+id/txtUpdateStatus"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:fontFamily="monospace"
-            android:paddingTop="6dp"
+            android:paddingTop="4dp"
             android:textColor="@color/text_muted"
             android:textSize="11.5sp"
             android:visibility="gone" />

@@ -22,6 +22,7 @@ import com.neitl.launcher.provider.MediaProvider
 import com.neitl.launcher.provider.SystemStatusProvider
 import com.neitl.launcher.ui.DialerActivity
 import com.neitl.launcher.ui.SettingsActivity
+import com.neitl.launcher.update.AppUpdater
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -150,7 +151,17 @@ class InfoBlocksController(
         left.addView(metaRow)
 
         val btnDialer = ui.makeIconChipButton(R.drawable.ic_phone, "Телефон и контакты", chipSizeDp) {
-            ctx.startActivity(Intent(ctx, DialerActivity::class.java))
+            val phoneIntent = ctx.packageManager.getLaunchIntentForPackage(AppUpdater.PHONE_PACKAGE)
+            if (phoneIntent != null) {
+                phoneIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                try {
+                    ctx.startActivity(phoneIntent)
+                } catch (_: Exception) {
+                    ctx.startActivity(Intent(ctx, DialerActivity::class.java))
+                }
+            } else {
+                ctx.startActivity(Intent(ctx, DialerActivity::class.java))
+            }
         }
         val btnDrawer = ui.makeIconChipButton(R.drawable.ic_menu, "Все приложения", chipSizeDp) {
             onOpenDrawer()

@@ -3,6 +3,7 @@ package com.neitl.launcher.update
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
@@ -12,6 +13,13 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+
+data class SuiteApp(
+    val id: String,
+    val displayName: String,
+    val packageName: String,
+    val repo: String
+)
 
 data class ReleaseInfo(
     val tagName: String,
@@ -30,7 +38,28 @@ sealed class UpdateCheckResult {
     data class Error(val message: String) : UpdateCheckResult()
 }
 
+sealed class SuiteAppStatus {
+    object NotChecked : SuiteAppStatus()
+    object Checking : SuiteAppStatus()
+    data class NotInstalled(val release: ReleaseInfo) : SuiteAppStatus()
+    data class UpdateAvailable(val installedVersion: String, val release: ReleaseInfo) : SuiteAppStatus()
+    data class UpToDate(val installedVersion: String, val latestVersion: String?) : SuiteAppStatus()
+    data class NoReleaseYet(val installedVersion: String?) : SuiteAppStatus()
+    data class Downloading(val percent: Int) : SuiteAppStatus()
+    data class Error(val message: String) : SuiteAppStatus()
+}
+
 object AppUpdater {
+
+    const val LAUNCHER_PACKAGE = "com.neitl.launcher"
+    const val PHONE_PACKAGE = "com.neitl.phone"
+    const val SMS_PACKAGE = "com.neitl.sms"
+
+    val SUITE_APPS: List<SuiteApp> = listOf(
+        SuiteApp("launcher", "NEITL Launcher", LAUNCHER_PACKAGE, "zimin3d/neitl"),
+        SuiteApp("phone", "NEITL Phone", PHONE_PACKAGE, "zimin3d/neitl-phone"),
+        SuiteApp("sms", "NEITL SMS", SMS_PACKAGE, "zimin3d/neitl-sms")
+    )
 
     const val RELEASES_LATEST_URL = "https://api.github.com/repos/zimin3d/neitl/releases/latest"
     private const val CONNECT_TIMEOUT_MS = 10_000
@@ -38,6 +67,61 @@ object AppUpdater {
     private const val DOWNLOAD_READ_TIMEOUT_MS = 30_000
     private const val MAX_REDIRECTS = 5
     private const val UPDATES_DIR = "updates"
+
+    fun latestReleaseUrl(repo: String): String =
+        "https://api.github.com/repos/${repo.trim()}/releases/latest"
+
+    fun getInstalledVersion(context: Context, packageName: String): String? {
+        return try {
+            val info = context.packageManager.getPackageInfo(packageName, 0)
+            info.versionName?.trim()?.takeIf { it.isNotEmpty() }
+        } catch (_: PackageManager.NameNotFoundException) {
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun checkSuiteApp(
+        app: SuiteApp,
+        installedVersion: String?,
+        userAgentVersion: String
+    ): SuiteAppStatus {
+        val endpoint = latestReleaseUrl(app.repo)
+        if (!isHttpsUrl(endpoint)) {
+            return SuiteAppStatus.Error("Небезопасный URL")
+        }
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = openHttpsConnection(endpoint, userAgentVersion, READ_TIMEOUT_MS, acceptJson = true)
+            val code = conn.responseCode
+            if (code == HttpURLConnection.HTTP_NOT_FOUND) {
+                return SuiteAppStatus.NoReleaseYet(installedVersion)
+            }
+            if (code !in 200..299) {
+                return SuiteAppStatus.Error("GitHub API: HTTP $code")
+            }
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val release = parseReleaseJson(body)
+                ?: return SuiteAppStatus.Error("В релизе нет APK")
+            resolveSuiteStatus(installedVersion, release)
+        } catch (e: Exception) {
+            SuiteAppStatus.Error(e.message?.takeIf { it.isNotBlank() } ?: "Ошибка сети")
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    internal fun resolveSuiteStatus(installedVersion: String?, release: ReleaseInfo?): SuiteAppStatus {
+        if (release == null) return SuiteAppStatus.NoReleaseYet(installedVersion)
+        val installed = installedVersion?.trim().orEmpty()
+        if (installed.isEmpty()) return SuiteAppStatus.NotInstalled(release)
+        return if (isNewerVersion(release.version, installed)) {
+            SuiteAppStatus.UpdateAvailable(installed, release)
+        } else {
+            SuiteAppStatus.UpToDate(installed, release.version)
+        }
+    }
 
     fun checkForUpdate(
         currentVersion: String,
@@ -76,6 +160,7 @@ object AppUpdater {
         context: Context,
         release: ReleaseInfo,
         currentVersion: String,
+        appPrefix: String = "launcher",
         onProgress: (Int) -> Unit
     ): File {
         if (!isHttpsUrl(release.downloadUrl)) {
@@ -86,9 +171,10 @@ object AppUpdater {
         if (!updatesDir.exists()) {
             updatesDir.mkdirs()
         }
-        cleanOldApks(updatesDir)
+        val cleanPrefix = appPrefix.replace(Regex("[^A-Za-z0-9_-]"), "_").ifEmpty { "app" }
+        cleanOldApks(updatesDir, "${cleanPrefix}_")
 
-        val safeName = sanitizeApkFileName(release.apkName)
+        val safeName = "${cleanPrefix}_${sanitizeApkFileName(release.apkName)}"
         val partFile = File(updatesDir, "$safeName.part")
         val targetFile = File(updatesDir, safeName)
 
@@ -275,9 +361,11 @@ object AppUpdater {
         return if (resolved.lowercase().endsWith(".apk")) resolved else "$resolved.apk"
     }
 
-    private fun cleanOldApks(dir: File) {
+    private fun cleanOldApks(dir: File, prefix: String) {
         dir.listFiles()?.forEach { file ->
-            if (file.isFile && (file.name.endsWith(".apk") || file.name.endsWith(".part"))) {
+            if (file.isFile && file.name.startsWith(prefix) &&
+                (file.name.endsWith(".apk") || file.name.endsWith(".part"))
+            ) {
                 file.delete()
             }
         }

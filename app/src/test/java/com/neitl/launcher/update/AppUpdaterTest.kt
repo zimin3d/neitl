@@ -114,4 +114,39 @@ class AppUpdaterTest {
         assertEquals("evil.apk", AppUpdater.sanitizeApkFileName("../../evil.apk"))
         assertEquals("update.apk", AppUpdater.sanitizeApkFileName("update"))
     }
+
+    @Test
+    fun configuresThreeSuiteAppsAndResolvesInstallUpdateStates() {
+        assertEquals(3, AppUpdater.SUITE_APPS.size)
+        assertEquals(
+            listOf("com.neitl.launcher", "com.neitl.phone", "com.neitl.sms"),
+            AppUpdater.SUITE_APPS.map { it.packageName }
+        )
+        assertEquals(
+            listOf("zimin3d/neitl", "zimin3d/neitl-phone", "zimin3d/neitl-sms"),
+            AppUpdater.SUITE_APPS.map { it.repo }
+        )
+        assertEquals(
+            "https://api.github.com/repos/zimin3d/neitl-phone/releases/latest",
+            AppUpdater.latestReleaseUrl("zimin3d/neitl-phone")
+        )
+
+        val rel = ReleaseInfo(
+            tagName = "v1.0.0",
+            version = "1.0.0",
+            title = "NEITL Phone v1.0.0",
+            notes = "Initial release",
+            apkName = "NEITL-Phone-v1.0.0.apk",
+            downloadUrl = "https://github.com/zimin3d/neitl-phone/releases/download/v1.0.0/NEITL-Phone-v1.0.0.apk",
+            sizeBytes = 500_000L,
+            htmlUrl = "https://github.com/zimin3d/neitl-phone/releases/tag/v1.0.0"
+        )
+
+        assertTrue(AppUpdater.resolveSuiteStatus(null, rel) is SuiteAppStatus.NotInstalled)
+        assertTrue(AppUpdater.resolveSuiteStatus("0.9.0", rel) is SuiteAppStatus.UpdateAvailable)
+        assertTrue(AppUpdater.resolveSuiteStatus("1.0.0", rel) is SuiteAppStatus.UpToDate)
+        assertTrue(AppUpdater.resolveSuiteStatus("1.1.0", rel) is SuiteAppStatus.UpToDate)
+        assertTrue(AppUpdater.resolveSuiteStatus(null, null) is SuiteAppStatus.NoReleaseYet)
+        assertTrue(AppUpdater.resolveSuiteStatus("1.0.0", null) is SuiteAppStatus.NoReleaseYet)
+    }
 }

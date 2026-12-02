@@ -33,7 +33,8 @@ import com.neitl.launcher.service.LockScreenService
 import com.neitl.launcher.service.NeitlNotificationService
 import com.neitl.launcher.update.AppUpdater
 import com.neitl.launcher.update.ReleaseInfo
-import com.neitl.launcher.update.UpdateCheckResult
+import com.neitl.launcher.update.SuiteApp
+import com.neitl.launcher.update.SuiteAppStatus
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -50,10 +51,15 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var btnOverlayPerm: TextView
     private lateinit var btnPostNotifPerm: TextView
     private lateinit var btnCheckUpdate: TextView
+    private lateinit var suiteAppsContainer: LinearLayout
     private lateinit var txtUpdateStatus: TextView
     private var theme: ThemePalette = ThemeManager.palette(ThemeId.OLED)
-    private var updateBusy = false
+    private var checkingAll = false
+    private var downloadingAppId: String? = null
     private var pendingInstallApk: File? = null
+    private val suiteStates = mutableMapOf<String, SuiteAppStatus>().apply {
+        AppUpdater.SUITE_APPS.forEach { put(it.id, SuiteAppStatus.NotChecked) }
+    }
 
     private val bgExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -73,6 +79,7 @@ class SettingsActivity : AppCompatActivity() {
         btnOverlayPerm = findViewById(R.id.btnOverlayPerm)
         btnPostNotifPerm = findViewById(R.id.btnPostNotifPerm)
         btnCheckUpdate = findViewById(R.id.btnCheckUpdate)
+        suiteAppsContainer = findViewById(R.id.suiteAppsContainer)
         txtUpdateStatus = findViewById(R.id.txtUpdateStatus)
 
         btnTheme.setOnClickListener { showThemePicker() }
@@ -176,7 +183,8 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
 
-        btnCheckUpdate.setOnClickListener { checkForUpdates() }
+        btnCheckUpdate.setOnClickListener { checkAllSuiteUpdates() }
+        ThemeManager.attachPressScale(btnCheckUpdate)
 
         applyThemeToScreen()
     }
@@ -184,6 +192,7 @@ class SettingsActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updatePermissionLabels()
+        renderSuiteApps()
         val pending = pendingInstallApk
         if (pending != null && pending.exists() && packageManager.canRequestPackageInstalls()) {
             pendingInstallApk = null
@@ -254,8 +263,8 @@ class SettingsActivity : AppCompatActivity() {
         }
         findViewById<TextView>(R.id.btnPreviewLockScreen).setTextColor(theme.textSecondary)
 
-        if (!updateBusy) {
-            btnCheckUpdate.text = "[→] Проверить обновления (v${BuildConfig.VERSION_NAME})"
+        if (!checkingAll) {
+            btnCheckUpdate.text = "[ПРОВЕРИТЬ ВСЕ]"
         }
 
         btnTheme.text = "[→] Тема оформления: ${theme.id.label}"
@@ -264,6 +273,7 @@ class SettingsActivity : AppCompatActivity() {
         updateLockTypeLabel()
         updatePermissionLabels()
         renderBlocks()
+        renderSuiteApps()
     }
 
     private fun showThemePicker() {
@@ -566,46 +576,159 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    private fun checkForUpdates() {
-        if (updateBusy || bgExecutor.isShutdown) return
-        updateBusy = true
-        val currentVersion = BuildConfig.VERSION_NAME
-        btnCheckUpdate.text = "[...] Проверка обновлений..."
+    private fun renderSuiteApps() {
+        suiteAppsContainer.removeAllViews()
+        val dp = resources.displayMetrics.density
+
+        AppUpdater.SUITE_APPS.forEach { app ->
+            val installedVer = if (app.packageName == packageName) {
+                BuildConfig.VERSION_NAME
+            } else {
+                AppUpdater.getInstalledVersion(this, app.packageName)
+            }
+            val state = suiteStates[app.id] ?: SuiteAppStatus.NotChecked
+
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = ThemeManager.inputDrawable(theme, dp)
+                setPadding((11 * dp).toInt(), (9 * dp).toInt(), (10 * dp).toInt(), (9 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = (6 * dp).toInt()
+                }
+            }
+
+            val topRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val nameTv = TextView(this).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 13f
+                text = app.displayName
+                setTextColor(theme.textPrimary)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val verTv = TextView(this).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 11.5f
+                text = if (installedVer != null) "v$installedVer" else "не установлено"
+                setTextColor(if (installedVer != null) theme.textSecondary else theme.textMuted)
+            }
+            topRow.addView(nameTv)
+            topRow.addView(verTv)
+            card.addView(topRow)
+
+            val bottomRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, (4 * dp).toInt(), 0, 0)
+            }
+
+            val (statusText, statusColor, actionLabel, actionRelease) = when (state) {
+                is SuiteAppStatus.NotChecked -> Quad("нажмите [ПРОВЕРИТЬ ВСЕ]", theme.textMuted, null, null)
+                is SuiteAppStatus.Checking -> Quad("проверка...", theme.textSecondary, null, null)
+                is SuiteAppStatus.NotInstalled -> Quad(
+                    "доступна ${state.release.tagName}",
+                    theme.accent,
+                    "[УСТАНОВИТЬ]",
+                    state.release
+                )
+                is SuiteAppStatus.UpdateAvailable -> Quad(
+                    "доступно обновление ${state.release.tagName}",
+                    theme.accent,
+                    "[ОБНОВИТЬ]",
+                    state.release
+                )
+                is SuiteAppStatus.UpToDate -> {
+                    val v = state.latestVersion?.let { "v$it" } ?: "v${state.installedVersion}"
+                    Quad("актуальная ($v)", theme.accent, null, null)
+                }
+                is SuiteAppStatus.NoReleaseYet -> Quad("релизов пока нет", theme.textMuted, null, null)
+                is SuiteAppStatus.Downloading -> Quad(
+                    if (state.percent >= 0) "загрузка: ${state.percent}%" else "загрузка...",
+                    theme.accent,
+                    null,
+                    null
+                )
+                is SuiteAppStatus.Error -> Quad("ошибка: ${state.message}", theme.danger, null, null)
+            }
+
+            val statusTv = TextView(this).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 11.5f
+                text = statusText
+                setTextColor(statusColor)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            bottomRow.addView(statusTv)
+
+            if (actionLabel != null && actionRelease != null && downloadingAppId == null) {
+                val actionBtn = TextView(this).apply {
+                    typeface = Typeface.MONOSPACE
+                    textSize = 11.5f
+                    text = actionLabel
+                    gravity = Gravity.CENTER
+                    minHeight = (44 * dp).toInt()
+                    setPadding((10 * dp).toInt(), (4 * dp).toInt(), (10 * dp).toInt(), (4 * dp).toInt())
+                    background = ThemeManager.chipDrawable(theme, dp)
+                    setTextColor(theme.accent)
+                    ThemeManager.attachPressScale(this)
+                    setOnClickListener { showSuiteInstallDialog(app, installedVer, actionRelease) }
+                }
+                bottomRow.addView(actionBtn)
+            }
+
+            card.addView(bottomRow)
+            suiteAppsContainer.addView(card)
+        }
+    }
+
+    private data class Quad(
+        val text: String,
+        val color: Int,
+        val actionLabel: String?,
+        val release: ReleaseInfo?
+    )
+
+    private fun checkAllSuiteUpdates() {
+        if (checkingAll || downloadingAppId != null || bgExecutor.isShutdown) return
+        checkingAll = true
+        btnCheckUpdate.text = "[...] Проверка всех приложений..."
         btnCheckUpdate.setTextColor(theme.textSecondary)
         txtUpdateStatus.visibility = View.GONE
 
+        AppUpdater.SUITE_APPS.forEach { suiteStates[it.id] = SuiteAppStatus.Checking }
+        renderSuiteApps()
+
+        val uaVersion = BuildConfig.VERSION_NAME
+        val installedById = AppUpdater.SUITE_APPS.associate { app ->
+            val v = if (app.packageName == packageName) uaVersion
+            else AppUpdater.getInstalledVersion(this, app.packageName)
+            app.id to v
+        }
+
         bgExecutor.execute {
-            val result = AppUpdater.checkForUpdate(currentVersion)
+            AppUpdater.SUITE_APPS.forEach { app ->
+                val st = AppUpdater.checkSuiteApp(app, installedById[app.id], uaVersion)
+                mainHandler.post {
+                    if (isFinishing || isDestroyed) return@post
+                    suiteStates[app.id] = st
+                    renderSuiteApps()
+                }
+            }
             mainHandler.post {
                 if (isFinishing || isDestroyed) return@post
-                updateBusy = false
-                btnCheckUpdate.text = "[→] Проверить обновления (v$currentVersion)"
+                checkingAll = false
+                btnCheckUpdate.text = "[ПРОВЕРИТЬ ВСЕ]"
                 btnCheckUpdate.setTextColor(theme.textPrimary)
-
-                when (result) {
-                    is UpdateCheckResult.UpToDate -> {
-                        val verNote = result.latestVersion?.let { " (последняя: v$it)" } ?: ""
-                        txtUpdateStatus.text = "Установлена актуальная версия v$currentVersion$verNote"
-                        txtUpdateStatus.setTextColor(theme.accent)
-                        txtUpdateStatus.visibility = View.VISIBLE
-                    }
-                    is UpdateCheckResult.Error -> {
-                        txtUpdateStatus.text = "Ошибка проверки: ${result.message}"
-                        txtUpdateStatus.setTextColor(theme.danger)
-                        txtUpdateStatus.visibility = View.VISIBLE
-                    }
-                    is UpdateCheckResult.UpdateAvailable -> {
-                        txtUpdateStatus.text = "Доступна новая версия: ${result.release.tagName}"
-                        txtUpdateStatus.setTextColor(theme.accent)
-                        txtUpdateStatus.visibility = View.VISIBLE
-                        showUpdateDialog(result.release)
-                    }
-                }
             }
         }
     }
 
-    private fun showUpdateDialog(release: ReleaseInfo) {
+    private fun showSuiteInstallDialog(app: SuiteApp, installedVer: String?, release: ReleaseInfo) {
         val sizeMb = if (release.sizeBytes > 0L) {
             String.format(java.util.Locale.US, "%.2f МБ", release.sizeBytes / (1024.0 * 1024.0))
         } else {
@@ -613,8 +736,9 @@ class SettingsActivity : AppCompatActivity() {
         }
         val notesBody = release.notes.ifBlank { "Нет описания изменений." }
         val message = buildString {
-            append("Текущая версия: v${BuildConfig.VERSION_NAME}\n")
-            append("Новая версия: ${release.tagName}")
+            append("Приложение: ${app.displayName}\n")
+            append("Установлено: ${if (installedVer != null) "v$installedVer" else "не установлено"}\n")
+            append("Релиз: ${release.tagName}")
             if (sizeMb.isNotEmpty()) append(" ($sizeMb)")
             append("\n\n")
             append(notesBody)
@@ -632,46 +756,52 @@ class SettingsActivity : AppCompatActivity() {
         }
         scroll.addView(tv)
 
+        val actionWord = if (installedVer == null) "Установить" else "Обновить"
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Обновление ${release.tagName}")
+            .setTitle("${app.displayName} ${release.tagName}")
             .setView(scroll)
-            .setPositiveButton("Установить") { _, _ ->
-                downloadAndInstall(release)
+            .setPositiveButton(actionWord) { _, _ ->
+                downloadAndInstallSuiteApp(app, release)
             }
             .setNegativeButton("Позже", null)
             .show()
     }
 
-    private fun downloadAndInstall(release: ReleaseInfo) {
-        if (updateBusy || bgExecutor.isShutdown) return
-        updateBusy = true
-        val currentVersion = BuildConfig.VERSION_NAME
-        btnCheckUpdate.text = "[...] Загрузка: 0%"
-        btnCheckUpdate.setTextColor(theme.accent)
+    private fun downloadAndInstallSuiteApp(app: SuiteApp, release: ReleaseInfo) {
+        if (downloadingAppId != null || bgExecutor.isShutdown) return
+        downloadingAppId = app.id
+        suiteStates[app.id] = SuiteAppStatus.Downloading(0)
+        renderSuiteApps()
         txtUpdateStatus.text = "Загрузка ${release.apkName}..."
         txtUpdateStatus.setTextColor(theme.textSecondary)
         txtUpdateStatus.visibility = View.VISIBLE
 
+        val uaVersion = BuildConfig.VERSION_NAME
         bgExecutor.execute {
             try {
                 val apkFile = AppUpdater.downloadApk(
                     context = applicationContext,
                     release = release,
-                    currentVersion = currentVersion
+                    currentVersion = uaVersion,
+                    appPrefix = app.id
                 ) { pct ->
                     mainHandler.post {
                         if (isFinishing || isDestroyed) return@post
-                        btnCheckUpdate.text = if (pct >= 0) "[...] Загрузка: $pct%" else "[...] Загрузка..."
+                        suiteStates[app.id] = SuiteAppStatus.Downloading(pct)
+                        renderSuiteApps()
                     }
                 }
                 mainHandler.post {
                     if (isFinishing || isDestroyed) return@post
-                    updateBusy = false
-                    btnCheckUpdate.text = "[→] Проверить обновления (v$currentVersion)"
-                    btnCheckUpdate.setTextColor(theme.textPrimary)
+                    downloadingAppId = null
+                    val installedVer = if (app.packageName == packageName) uaVersion
+                    else AppUpdater.getInstalledVersion(this, app.packageName)
+                    suiteStates[app.id] = AppUpdater.resolveSuiteStatus(installedVer, release)
+                    renderSuiteApps()
+
                     val started = AppUpdater.installApk(this, apkFile)
                     if (started) {
-                        txtUpdateStatus.text = "Запущен установщик ${release.tagName}"
+                        txtUpdateStatus.text = "Запущен установщик ${app.displayName} ${release.tagName}"
                         txtUpdateStatus.setTextColor(theme.accent)
                     } else {
                         pendingInstallApk = apkFile
@@ -682,10 +812,10 @@ class SettingsActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 mainHandler.post {
                     if (isFinishing || isDestroyed) return@post
-                    updateBusy = false
-                    btnCheckUpdate.text = "[→] Проверить обновления (v$currentVersion)"
-                    btnCheckUpdate.setTextColor(theme.textPrimary)
-                    txtUpdateStatus.text = "Ошибка загрузки: ${e.message ?: "неизвестная ошибка"}"
+                    downloadingAppId = null
+                    suiteStates[app.id] = SuiteAppStatus.Error(e.message ?: "ошибка загрузки")
+                    renderSuiteApps()
+                    txtUpdateStatus.text = "Ошибка загрузки ${app.displayName}: ${e.message ?: "неизвестная ошибка"}"
                     txtUpdateStatus.setTextColor(theme.danger)
                 }
             }
