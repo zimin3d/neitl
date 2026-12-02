@@ -39,10 +39,6 @@ class ContactsProvider(private val context: Context) {
             ContactsContract.CommonDataKinds.Phone.NUMBER,
             ContactsContract.CommonDataKinds.Phone.STARRED
         )
-        val sortOrder =
-            "${ContactsContract.CommonDataKinds.Phone.STARRED} DESC, " +
-                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME_PRIMARY} COLLATE NOCASE ASC"
-
         val results = ArrayList<ContactEntry>()
         val seen = HashSet<String>()
 
@@ -52,7 +48,7 @@ class ContactsProvider(private val context: Context) {
                 projection,
                 null,
                 null,
-                sortOrder
+                null
             )?.use { cursor ->
                 while (cursor.moveToNext() && results.size < limit) {
                     val contactId = cursor.getLong(0)
@@ -80,6 +76,10 @@ class ContactsProvider(private val context: Context) {
             }
         } catch (_: Exception) {
         }
+        results.sortWith(
+            compareByDescending<ContactEntry> { it.starred }
+                .thenBy { it.name.lowercase() }
+        )
         return results
     }
 

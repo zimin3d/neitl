@@ -7,12 +7,16 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.ContactsContract
+import android.provider.Settings
+import android.telecom.TelecomManager
 import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
@@ -23,6 +27,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -60,10 +65,11 @@ class DialerActivity : AppCompatActivity() {
 
     // Tab chrome
     private lateinit var rootLayout: LinearLayout
+    private lateinit var defaultDialerBanner: TextView
     private lateinit var tabDialBtn: TextView
     private lateinit var tabContactsBtn: TextView
     private lateinit var tabRecentsBtn: TextView
-    private lateinit var dialPane: LinearLayout
+    private lateinit var dialPane: View
     private lateinit var contactsPane: LinearLayout
     private lateinit var recentsPane: LinearLayout
 
@@ -77,6 +83,7 @@ class DialerActivity : AppCompatActivity() {
     private lateinit var contactsSearchInput: EditText
     private lateinit var contactsSearchClear: TextView
     private lateinit var contactsCountView: TextView
+    private lateinit var contactsEmptyView: TextView
     private lateinit var contactsRecycler: RecyclerView
     private lateinit var contactsAdapter: ContactsAdapter
 
@@ -93,6 +100,11 @@ class DialerActivity : AppCompatActivity() {
         theme = ThemeManager.palette(prefs.getThemeId())
         ThemeManager.applySystemBars(this, theme)
 
+        if (savedInstanceState != null) {
+            dialBuffer.append(savedInstanceState.getString(STATE_DIAL_BUFFER, ""))
+            activeTab = Tab.entries.getOrElse(savedInstanceState.getInt(STATE_ACTIVE_TAB, 0)) { Tab.DIAL }
+        }
+
         buildUi()
         setContentView(rootLayout)
 
@@ -100,18 +112,28 @@ class DialerActivity : AppCompatActivity() {
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
-            val w = resources.configuration.screenWidthDp
+            val cfg = resources.configuration
+            val w = cfg.screenWidthDp
+            val shortH = cfg.screenHeightDp < 460
             val hPad = when {
-                w >= 600 -> ((w - 520) / 2).coerceAtLeast(24)
-                w <= 340 -> 12
-                else -> 16
+                w >= 640 && !shortH -> ((w - 520) / 2).coerceAtLeast(24)
+                w <= 340 -> 10
+                else -> 14
             }
-            v.setPadding(bars.left + dp(hPad), bars.top + dp(12), bars.right + dp(hPad), bars.bottom + dp(14))
+            val vPad = if (shortH) 6 else 12
+            v.setPadding(bars.left + dp(hPad), bars.top + dp(vPad), bars.right + dp(hPad), bars.bottom + dp(vPad))
             insets
         }
 
         handleDialIntent(intent)
-        selectTab(Tab.DIAL)
+        selectTab(activeTab)
+        updateDialDisplay()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_DIAL_BUFFER, dialBuffer.toString())
+        outState.putInt(STATE_ACTIVE_TAB, activeTab.ordinal)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -122,6 +144,7 @@ class DialerActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        updateDefaultDialerBanner()
         reloadDataAsync()
     }
 
@@ -166,8 +189,49 @@ class DialerActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateDefaultDialerBanner() {
+        val tm = getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+        val isDefault = try {
+            tm?.defaultDialerPackage == packageName
+        } catch (_: Exception) {
+            false
+        }
+        defaultDialerBanner.visibility = if (isDefault) View.VISIBLE else View.GONE
+    }
+
+    private fun restoreSystemDialer() {
+        val tm = getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+        val sysPkg = try {
+            tm?.systemDialerPackage
+        } catch (_: Exception) {
+            null
+        }
+        if (!sysPkg.isNullOrEmpty() && sysPkg != packageName && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            try {
+                @Suppress("DEPRECATION")
+                val intent = Intent(TelecomManager.ACTION_CHANGE_DEFAULT_DIALER).apply {
+                    putExtra(TelecomManager.EXTRA_CHANGE_DEFAULT_DIALER_PACKAGE_NAME, sysPkg)
+                }
+                startActivity(intent)
+                return
+            } catch (_: Exception) {
+            }
+        }
+        try {
+            startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun buildUi() {
-        val compact = resources.configuration.screenWidthDp <= 340
+        val cfg = resources.configuration
+        val compactW = cfg.screenWidthDp <= 340
+        val shortH = cfg.screenHeightDp < 460
+        val wideLandscape = cfg.orientation == Configuration.ORIENTATION_LANDSCAPE && cfg.screenWidthDp >= 520
 
         rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -182,20 +246,20 @@ class DialerActivity : AppCompatActivity() {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dp(10))
+            setPadding(0, 0, 0, dp(if (shortH) 6 else 10))
         }
         val btnBack = TextView(this).apply {
             typeface = Typeface.MONOSPACE
-            textSize = 12f
+            textSize = if (shortH) 11f else 12f
             text = "← НАЗАД"
             setTextColor(theme.textPrimary)
             background = chipBg()
-            setPadding(dp(12), dp(7), dp(12), dp(7))
+            setPadding(dp(10), dp(if (shortH) 5 else 7), dp(10), dp(if (shortH) 5 else 7))
             setOnClickListener { finish() }
         }
         val headerTitle = TextView(this).apply {
             typeface = Typeface.MONOSPACE
-            textSize = 12f
+            textSize = if (shortH) 11f else 12f
             letterSpacing = 0.08f
             gravity = Gravity.END
             text = "NEITL // ТЕЛЕФОН"
@@ -206,19 +270,39 @@ class DialerActivity : AppCompatActivity() {
         topBar.addView(headerTitle)
         rootLayout.addView(topBar)
 
+        // Recovery banner if Android still has NEITL as Default Phone App from an older build
+        defaultDialerBanner = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 11.5f
+            text = "[!] NEITL выбран системным телефоном — нажмите, чтобы вернуть системную звонилку"
+            setTextColor(theme.warn)
+            background = chipBg()
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(6)
+            }
+            setOnClickListener { restoreSystemDialer() }
+        }
+        rootLayout.addView(defaultDialerBanner)
+
         // 3-tab bar
+        val tabH = dp(if (shortH) 34 else 40)
         val tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = dp(10)
+                bottomMargin = dp(if (shortH) 6 else 10)
             }
         }
-        tabDialBtn = makeTabButton("НАБОР", addMargin = true) { selectTab(Tab.DIAL) }
-        tabContactsBtn = makeTabButton("КОНТАКТЫ", addMargin = true) { selectTab(Tab.CONTACTS) }
-        tabRecentsBtn = makeTabButton("ЖУРНАЛ", addMargin = false) { selectTab(Tab.RECENTS) }
+        tabDialBtn = makeTabButton("НАБОР", tabH, addMargin = true) { selectTab(Tab.DIAL) }
+        tabContactsBtn = makeTabButton("КОНТАКТЫ", tabH, addMargin = true) { selectTab(Tab.CONTACTS) }
+        tabRecentsBtn = makeTabButton("ЖУРНАЛ", tabH, addMargin = false) { selectTab(Tab.RECENTS) }
         tabBar.addView(tabDialBtn)
         tabBar.addView(tabContactsBtn)
         tabBar.addView(tabRecentsBtn)
@@ -227,7 +311,7 @@ class DialerActivity : AppCompatActivity() {
         rootLayout.addView(makeDivider())
 
         // Panes
-        dialPane = buildDialPane(compact)
+        dialPane = buildDialPane(compactW, shortH, wideLandscape)
         contactsPane = buildContactsPane()
         recentsPane = buildRecentsPane()
 
@@ -236,45 +320,47 @@ class DialerActivity : AppCompatActivity() {
         rootLayout.addView(recentsPane)
     }
 
-    private fun buildDialPane(compact: Boolean): LinearLayout {
-        val pane = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+    private fun buildDialPane(compactW: Boolean, shortH: Boolean, wideLandscape: Boolean): View {
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            overScrollMode = View.OVER_SCROLL_NEVER
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
                 1f
             )
-            setPadding(0, dp(8), 0, 0)
         }
 
-        // Live matching contacts preview
+        // Shared components for both portrait and wide-landscape layouts
         dialMatchesContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
+                if (wideLandscape) 0 else LinearLayout.LayoutParams.WRAP_CONTENT,
+                if (wideLandscape) 1f else 0f
             )
         }
-        pane.addView(dialMatchesContainer)
 
-        // Number display + backspace row
         val displayRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = inputBg()
-            setPadding(dp(12), dp(6), dp(4), dp(6))
+            setPadding(dp(10), dp(if (shortH) 3 else 6), dp(4), dp(if (shortH) 3 else 6))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = dp(10)
+                bottomMargin = dp(if (shortH) 6 else 10)
             }
         }
 
         dialDisplay = TextView(this).apply {
             typeface = Typeface.MONOSPACE
-            textSize = if (compact) 21f else 25f
+            textSize = when {
+                shortH -> 18f
+                compactW -> 20f
+                else -> 24f
+            }
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.START
             hint = "введите номер..."
@@ -285,12 +371,12 @@ class DialerActivity : AppCompatActivity() {
 
         val btnBack = TextView(this).apply {
             typeface = Typeface.MONOSPACE
-            textSize = 18f
+            textSize = if (shortH) 16f else 18f
             text = "⌫"
             contentDescription = "Удалить цифру (удерживайте для очистки)"
             gravity = Gravity.CENTER
-            minWidth = dp(48)
-            minHeight = dp(44)
+            minWidth = dp(44)
+            minHeight = dp(if (shortH) 36 else 44)
             background = rowBg()
             setTextColor(theme.textSecondary)
             setOnClickListener {
@@ -309,16 +395,86 @@ class DialerActivity : AppCompatActivity() {
         }
         displayRow.addView(dialDisplay)
         displayRow.addView(btnBack)
-        pane.addView(displayRow)
 
-        // 3x4 Terminal keypad
+        val keypadBox = buildKeypadGrid(compactW, shortH)
+        val actionRow = buildDialActionRow(shortH)
+
+        if (wideLandscape) {
+            // 2-column layout for landscape / short screens (e.g. 854x384):
+            // Left: display + live matches + [ПОЗВОНИТЬ]/[+ КОНТАКТ]; Right: 3x4 keypad
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(6), 0, dp(4))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+            val leftCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                    marginEnd = dp(10)
+                }
+            }
+            leftCol.addView(displayRow)
+            leftCol.addView(dialMatchesContainer)
+            leftCol.addView(actionRow)
+
+            val rightCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            rightCol.addView(keypadBox)
+
+            row.addView(leftCol)
+            row.addView(rightCol)
+            scroll.addView(row)
+        } else {
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(if (shortH) 4 else 8), 0, dp(4))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+            col.addView(dialMatchesContainer)
+            // Spacer pushes keypad to bottom on tall screens without clipping on short screens
+            col.addView(View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            })
+            col.addView(displayRow)
+            col.addView(keypadBox)
+            col.addView(actionRow)
+            scroll.addView(col)
+        }
+
+        return scroll
+    }
+
+    private fun buildKeypadGrid(compactW: Boolean, shortH: Boolean): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
         val keypadRows = listOf(
             listOf("1" to "", "2" to "АБВГ", "3" to "ДЕЖЗ"),
             listOf("4" to "ИЙКЛ", "5" to "МНОП", "6" to "РСТУ"),
             listOf("7" to "ФХЦЧ", "8" to "ШЩЪЫ", "9" to "ЬЭЮЯ"),
             listOf("*" to "", "0" to "+", "#" to "")
         )
-        val keyHeight = dp(if (compact) 48 else 56)
+        val keyHeight = dp(
+            when {
+                shortH -> 40
+                compactW -> 46
+                else -> 54
+            }
+        )
+        val rowGap = dp(if (shortH) 4 else 6)
 
         keypadRows.forEachIndexed { rIdx, rowKeys ->
             val row = LinearLayout(this).apply {
@@ -327,7 +483,7 @@ class DialerActivity : AppCompatActivity() {
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    if (rIdx < keypadRows.lastIndex) bottomMargin = dp(6)
+                    if (rIdx < keypadRows.lastIndex) bottomMargin = rowGap
                 }
             }
             rowKeys.forEachIndexed { cIdx, (digit, sub) ->
@@ -336,7 +492,7 @@ class DialerActivity : AppCompatActivity() {
                     gravity = Gravity.CENTER
                     background = chipBg()
                     layoutParams = LinearLayout.LayoutParams(0, keyHeight, 1f).apply {
-                        if (cIdx < 2) marginEnd = dp(6)
+                        if (cIdx < 2) marginEnd = rowGap
                     }
                     setOnClickListener {
                         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -358,13 +514,17 @@ class DialerActivity : AppCompatActivity() {
                 }
                 val mainTv = TextView(this).apply {
                     typeface = Typeface.MONOSPACE
-                    textSize = if (compact) 18f else 20f
+                    textSize = when {
+                        shortH -> 16f
+                        compactW -> 18f
+                        else -> 20f
+                    }
                     text = digit
                     setTextColor(theme.textPrimary)
                     includeFontPadding = false
                 }
                 cell.addView(mainTv)
-                if (sub.isNotEmpty()) {
+                if (sub.isNotEmpty() && !shortH) {
                     val subTv = TextView(this).apply {
                         typeface = Typeface.MONOSPACE
                         textSize = 9.5f
@@ -376,29 +536,32 @@ class DialerActivity : AppCompatActivity() {
                 }
                 row.addView(cell)
             }
-            pane.addView(row)
+            box.addView(row)
         }
+        return box
+    }
 
-        // Bottom actions: [ПОЗВОНИТЬ] + [+ КОНТАКТ]
+    private fun buildDialActionRow(shortH: Boolean): LinearLayout {
+        val btnH = dp(if (shortH) 40 else 48)
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = dp(10)
+                topMargin = dp(if (shortH) 6 else 10)
             }
         }
 
         val btnCall = TextView(this).apply {
             typeface = Typeface.MONOSPACE
-            textSize = 13f
+            textSize = if (shortH) 12f else 13f
             text = "[ПОЗВОНИТЬ]"
             gravity = Gravity.CENTER
-            minHeight = dp(48)
+            minHeight = btnH
             background = chipBg()
             setTextColor(theme.accent)
-            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1.35f).apply {
+            layoutParams = LinearLayout.LayoutParams(0, btnH, 1.35f).apply {
                 marginEnd = dp(6)
             }
             setOnClickListener {
@@ -419,13 +582,13 @@ class DialerActivity : AppCompatActivity() {
 
         val btnAddContact = TextView(this).apply {
             typeface = Typeface.MONOSPACE
-            textSize = 12f
+            textSize = if (shortH) 11f else 12f
             text = "[+ КОНТАКТ]"
             gravity = Gravity.CENTER
-            minHeight = dp(48)
+            minHeight = btnH
             background = chipBg()
             setTextColor(theme.textSecondary)
-            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
+            layoutParams = LinearLayout.LayoutParams(0, btnH, 1f)
             setOnClickListener {
                 val intent = Intent(ContactsContract.Intents.Insert.ACTION).apply {
                     type = ContactsContract.RawContacts.CONTENT_TYPE
@@ -444,9 +607,7 @@ class DialerActivity : AppCompatActivity() {
 
         actionRow.addView(btnCall)
         actionRow.addView(btnAddContact)
-        pane.addView(actionRow)
-
-        return pane
+        return actionRow
     }
 
     private fun buildContactsPane(): LinearLayout {
@@ -541,6 +702,16 @@ class DialerActivity : AppCompatActivity() {
         contactsSearchBox.addView(contactsCountView)
         pane.addView(contactsSearchBox)
 
+        contactsEmptyView = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 12f
+            text = "контакты не найдены"
+            setTextColor(theme.textMuted)
+            setPadding(0, dp(8), 0, dp(8))
+            visibility = View.GONE
+        }
+        pane.addView(contactsEmptyView)
+
         contactsAdapter = ContactsAdapter { contact -> showContactActions(contact) }
         contactsRecycler = RecyclerView(this).apply {
             layoutManager = LinearLayoutManager(this@DialerActivity)
@@ -629,16 +800,16 @@ class DialerActivity : AppCompatActivity() {
         btn.setTextColor(if (selected) theme.accent else theme.textSecondary)
     }
 
-    private fun makeTabButton(label: String, addMargin: Boolean, onClick: () -> Unit): TextView {
+    private fun makeTabButton(label: String, heightPx: Int, addMargin: Boolean, onClick: () -> Unit): TextView {
         return TextView(this).apply {
             typeface = Typeface.MONOSPACE
             textSize = 11.5f
             text = label
             gravity = Gravity.CENTER
-            minHeight = dp(40)
+            minHeight = heightPx
             background = chipBg()
             setTextColor(theme.textSecondary)
-            layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+            layoutParams = LinearLayout.LayoutParams(0, heightPx, 1f).apply {
                 if (addMargin) marginEnd = dp(6)
             }
             setOnClickListener { onClick() }
@@ -652,6 +823,7 @@ class DialerActivity : AppCompatActivity() {
         contactsPermBtn.visibility = if (hasContacts) View.GONE else View.VISIBLE
         contactsSearchBox.visibility = if (hasContacts) View.VISIBLE else View.GONE
         contactsRecycler.visibility = if (hasContacts) View.VISIBLE else View.GONE
+        if (!hasContacts) contactsEmptyView.visibility = View.GONE
 
         recentsPermBtn.visibility = if (hasCalls) View.GONE else View.VISIBLE
         recentsRecycler.visibility = if (hasCalls) View.VISIBLE else View.GONE
@@ -685,13 +857,14 @@ class DialerActivity : AppCompatActivity() {
         dialMatchesContainer.removeAllViews()
         if (raw.isEmpty() || allContacts.isEmpty()) return
 
-        val matches = PhoneUtils.filterContacts(allContacts, raw, limit = 4)
+        val maxMatches = if (resources.configuration.screenHeightDp < 460) 2 else 3
+        val matches = PhoneUtils.filterContacts(allContacts, raw, limit = maxMatches)
         matches.forEach { c ->
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = rowBg()
-                setPadding(dp(6), dp(7), dp(6), dp(7))
+                setPadding(dp(4), dp(5), dp(4), dp(5))
                 setOnClickListener {
                     dialBuffer.clear()
                     dialBuffer.append(c.normalizedNumber)
@@ -704,7 +877,7 @@ class DialerActivity : AppCompatActivity() {
             }
             val nameTv = TextView(this).apply {
                 typeface = Typeface.MONOSPACE
-                textSize = 12.5f
+                textSize = 12f
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 text = if (c.starred) "★ ${c.name}" else c.name
@@ -713,17 +886,17 @@ class DialerActivity : AppCompatActivity() {
             }
             val numTv = TextView(this).apply {
                 typeface = Typeface.MONOSPACE
-                textSize = 11.5f
+                textSize = 11f
                 text = PhoneUtils.formatNumber(c.normalizedNumber)
                 setTextColor(theme.textMuted)
-                setPadding(dp(8), 0, 0, 0)
+                setPadding(dp(6), 0, 0, 0)
             }
             val callChip = TextView(this).apply {
                 typeface = Typeface.MONOSPACE
                 textSize = 12f
                 text = "[↗]"
                 setTextColor(theme.accent)
-                setPadding(dp(8), dp(2), dp(2), dp(2))
+                setPadding(dp(6), dp(2), dp(2), dp(2))
                 setOnClickListener { initiateCall(c.normalizedNumber) }
             }
             row.addView(nameTv)
@@ -734,10 +907,12 @@ class DialerActivity : AppCompatActivity() {
     }
 
     private fun refreshContactsList() {
+        if (!contactsProvider.hasContactsPermission()) return
         val query = contactsSearchInput.text?.toString().orEmpty()
         val filtered = PhoneUtils.filterContacts(allContacts, query, limit = 500)
         contactsCountView.text = filtered.size.toString()
         contactsAdapter.submit(filtered)
+        contactsEmptyView.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
     }
 
     private fun showContactActions(contact: ContactEntry) {
@@ -820,11 +995,25 @@ class DialerActivity : AppCompatActivity() {
     }
 
     private fun openSystemDialer(number: String) {
-        val intent = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null))
+        val uri = Uri.fromParts("tel", number, null)
+        val intent = Intent(Intent.ACTION_DIAL, uri)
+        val tm = getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+        val sysPkg = try {
+            tm?.systemDialerPackage?.takeIf { it.isNotBlank() && it != packageName }
+        } catch (_: Exception) {
+            null
+        }
+        val otherPkg = sysPkg ?: packageManager.queryIntentActivities(intent, 0)
+            .firstOrNull { it.activityInfo?.packageName != null && it.activityInfo.packageName != packageName }
+            ?.activityInfo?.packageName
+
+        if (otherPkg != null) {
+            intent.setPackage(otherPkg)
+        }
         try {
             startActivity(intent)
         } catch (_: Exception) {
-            Toast.makeText(this, "Не удалось открыть звонилку", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Не удалось открыть системную звонилку", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1028,5 +1217,7 @@ class DialerActivity : AppCompatActivity() {
         private const val REQ_CONTACTS = 201
         private const val REQ_CALL_LOG = 202
         private const val REQ_CALL_PHONE = 203
+        private const val STATE_DIAL_BUFFER = "dial_buffer"
+        private const val STATE_ACTIVE_TAB = "active_tab"
     }
 }
