@@ -203,7 +203,8 @@ class MainActivity : AppCompatActivity() {
             prefs = prefs,
             appRepo = appRepo,
             ruLocale = ruLocale,
-            isTwoColumnProvider = ::isTwoColumnLayout
+            isTwoColumnProvider = ::isTwoColumnLayout,
+            feedHPadDpProvider = ::feedHorizontalPaddingDp
         )
 
         infoBlocks = InfoBlocksController(
@@ -489,7 +490,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun favoriteColumnCount(): Int {
         val w = resources.configuration.screenWidthDp
-        return if (w >= 600) 3 else 2
+        return when {
+            !isTwoColumnLayout() && w >= 720 -> 4
+            isTwoColumnLayout() || w >= 600 -> 3
+            else -> 2
+        }
+    }
+
+    private fun feedHorizontalPaddingDp(): Int {
+        val w = resources.configuration.screenWidthDp
+        return when {
+            isTwoColumnLayout() || w >= 720 -> 28
+            w >= 600 -> 24
+            else -> 16
+        }
     }
 
     private fun applyResponsiveChrome() {
@@ -508,9 +522,8 @@ class MainActivity : AppCompatActivity() {
         drawerAdapter.applyTheme(theme)
 
         val w = resources.configuration.screenWidthDp
-        val twoCol = isTwoColumnLayout()
         val drawerWidthDp = when {
-            w >= 840 -> 360
+            w >= 840 -> 400
             w >= 600 -> 340
             else -> 300
         }
@@ -518,11 +531,7 @@ class MainActivity : AppCompatActivity() {
             width = uiChrome.dp(drawerWidthDp)
         }
 
-        val hPadDp = when {
-            twoCol -> 28
-            w >= 600 -> ((w - 640) / 2).coerceAtLeast(24)
-            else -> 16
-        }
+        val hPadDp = feedHorizontalPaddingDp()
         feedContainer.setPadding(uiChrome.dp(hPadDp), uiChrome.dp(12), uiChrome.dp(hPadDp), uiChrome.dp(28))
     }
 

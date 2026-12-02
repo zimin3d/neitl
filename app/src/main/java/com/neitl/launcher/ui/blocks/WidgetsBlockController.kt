@@ -29,7 +29,8 @@ class WidgetsBlockController(
     private val prefs: Prefs,
     private val appRepo: AppRepository,
     private val ruLocale: Locale,
-    private val isTwoColumnProvider: () -> Boolean
+    private val isTwoColumnProvider: () -> Boolean,
+    private val feedHPadDpProvider: () -> Int = { 16 }
 ) {
     private val appWidgetManager: AppWidgetManager by lazy { AppWidgetManager.getInstance(ui.activity) }
     private val appWidgetHost: AppWidgetHost by lazy { AppWidgetHost(ui.activity, APPWIDGET_HOST_ID) }
@@ -131,10 +132,12 @@ class WidgetsBlockController(
         val container = widgetsContainer ?: return
         val ctx = ui.activity
         val entries = prefs.getWidgets()
+        val w = ctx.resources.configuration.screenWidthDp
+        val hPad = feedHPadDpProvider()
         val approxWidthDp = if (isTwoColumnProvider()) {
-            (ctx.resources.configuration.screenWidthDp / 2) - 60
+            ((w - 2 * hPad - 24) / 2) - 16
         } else {
-            ctx.resources.configuration.screenWidthDp - 44
+            w - 2 * hPad - 24
         }.coerceAtLeast(240)
 
         val sig = "${ui.theme.id.id}|$approxWidthDp|${entries.joinToString(",") { "${it.appWidgetId}:${it.heightDp}" }}"

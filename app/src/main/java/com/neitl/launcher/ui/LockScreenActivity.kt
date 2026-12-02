@@ -130,7 +130,7 @@ class LockScreenActivity : AppCompatActivity() {
         val shortH = cfg.screenHeightDp < 460
         val hPad = when {
             isLand && shortH -> 14
-            w >= 600 && !isLand -> ((w - 480) / 2).coerceAtLeast(32)
+            w >= 600 && !isLand -> ((w - 600) / 2).coerceAtLeast(28)
             w <= 340 -> 14
             else -> 20
         }

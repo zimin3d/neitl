@@ -78,6 +78,7 @@ class InfoBlocksController(
         val landscape = isTwoColumnProvider()
         val widthDp = ctx.resources.configuration.screenWidthDp
         val narrow = widthDp <= 360
+        val tablet = widthDp >= 720
         val chipSizeDp = when {
             narrow -> 44
             widthDp < 420 -> 42
@@ -111,6 +112,7 @@ class InfoBlocksController(
         clockView = TextView(ctx).apply {
             typeface = Typeface.MONOSPACE
             textSize = when {
+                tablet -> 44f
                 landscape -> 34f
                 narrow -> 36f
                 else -> 38f
@@ -130,9 +132,14 @@ class InfoBlocksController(
             }
         }
 
+        val metaTextSize = when {
+            tablet -> 14f
+            narrow -> 12f
+            else -> 12.5f
+        }
         dateView = TextView(ctx).apply {
             typeface = Typeface.MONOSPACE
-            textSize = if (narrow) 12f else 12.5f
+            textSize = metaTextSize
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             setTextColor(ui.color(R.color.text_secondary))
@@ -140,7 +147,7 @@ class InfoBlocksController(
 
         headerBatteryView = TextView(ctx).apply {
             typeface = Typeface.MONOSPACE
-            textSize = if (narrow) 12f else 12.5f
+            textSize = metaTextSize
             maxLines = 1
             setPadding(ui.dp(if (narrow) 8 else 10), 0, 0, 0)
             setTextColor(ui.color(R.color.text_secondary))

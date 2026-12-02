@@ -52,6 +52,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private lateinit var prefs: Prefs
     private lateinit var outerLayout: LinearLayout
+    private lateinit var bodyLayout: LinearLayout
     private lateinit var headerTitle: TextView
     private lateinit var btnBack: TextView
     private lateinit var tabBar: LinearLayout
@@ -79,6 +80,7 @@ class SettingsActivity : AppCompatActivity() {
 
         prefs = Prefs(this)
         outerLayout = findViewById(R.id.settingsOuter)
+        bodyLayout = findViewById(R.id.settingsBody)
         headerTitle = findViewById(R.id.settingsHeaderTitle)
         btnBack = findViewById(R.id.btnBack)
         tabBar = findViewById(R.id.settingsTabBar)
@@ -137,10 +139,13 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    private fun isTwoPaneLandscape(): Boolean =
+        resources.configuration.screenWidthDp >= 900
+
     private fun applyOuterPadding(barsLeft: Int, barsTop: Int, barsRight: Int, barsBottom: Int) {
         val widthDp = resources.configuration.screenWidthDp
         val hPadDp = when {
-            widthDp >= 600 -> ((widthDp - 560) / 2).coerceAtLeast(24)
+            widthDp >= 600 -> 28
             widthDp <= 340 -> 12
             else -> 14
         }
@@ -162,6 +167,52 @@ class SettingsActivity : AppCompatActivity() {
         btnBack.background = ThemeManager.chipDrawable(theme, resources.displayMetrics.density)
         btnBack.setTextColor(theme.textPrimary)
 
+        val twoPane = isTwoPaneLandscape()
+        if (twoPane) {
+            bodyLayout.orientation = LinearLayout.HORIZONTAL
+            tabBar.orientation = LinearLayout.VERTICAL
+            tabBar.layoutParams = LinearLayout.LayoutParams(
+                dp(200),
+                LinearLayout.LayoutParams.MATCH_PARENT
+            ).apply {
+                topMargin = dp(4)
+                marginEnd = dp(16)
+            }
+            dividerTop.layoutParams = LinearLayout.LayoutParams(
+                dp(1).coerceAtLeast(1),
+                LinearLayout.LayoutParams.MATCH_PARENT
+            ).apply {
+                topMargin = dp(4)
+                bottomMargin = dp(8)
+                marginEnd = dp(20)
+            }
+            scrollView.layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                1f
+            )
+            scrollView.setPadding(0, dp(4), 0, dp(24))
+        } else {
+            bodyLayout.orientation = LinearLayout.VERTICAL
+            tabBar.orientation = LinearLayout.HORIZONTAL
+            tabBar.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(10)
+            }
+            dividerTop.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(1).coerceAtLeast(1)
+            )
+            scrollView.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+            scrollView.setPadding(0, dp(12), 0, dp(24))
+        }
+
         renderTabBar()
         renderActiveTab()
     }
@@ -170,20 +221,35 @@ class SettingsActivity : AppCompatActivity() {
         tabBar.removeAllViews()
         val density = resources.displayMetrics.density
         val compact = resources.configuration.screenWidthDp <= 340
+        val twoPane = isTwoPaneLandscape()
 
         Tab.entries.forEachIndexed { idx, tab ->
             val selected = tab == activeTab
             val btn = TextView(this).apply {
                 typeface = Typeface.MONOSPACE
-                textSize = if (compact) 10.5f else 11.5f
+                textSize = when {
+                    twoPane -> 12.5f
+                    compact -> 10.5f
+                    else -> 11.5f
+                }
                 text = if (selected) "[${tab.label}]" else tab.label
                 maxLines = 1
-                gravity = Gravity.CENTER
-                minHeight = dp(44)
+                gravity = if (twoPane) Gravity.CENTER_VERTICAL or Gravity.START else Gravity.CENTER
+                minHeight = dp(if (twoPane) 48 else 44)
+                if (twoPane) setPadding(dp(14), dp(8), dp(14), dp(8))
                 background = ThemeManager.chipDrawable(theme, density)
                 setTextColor(if (selected) theme.accent else theme.textSecondary)
-                layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply {
-                    if (idx < Tab.entries.lastIndex) marginEnd = dp(4)
+                layoutParams = if (twoPane) {
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        dp(48)
+                    ).apply {
+                        if (idx < Tab.entries.lastIndex) bottomMargin = dp(8)
+                    }
+                } else {
+                    LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                        if (idx < Tab.entries.lastIndex) marginEnd = dp(4)
+                    }
                 }
                 ThemeManager.attachPressScale(this)
                 setOnClickListener {

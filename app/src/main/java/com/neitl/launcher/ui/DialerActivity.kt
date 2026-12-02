@@ -127,7 +127,7 @@ class DialerActivity : AppCompatActivity() {
         val w = cfg.screenWidthDp
         val shortH = cfg.screenHeightDp < 460
         val hPad = when {
-            w >= 640 && !shortH -> ((w - 520) / 2).coerceAtLeast(24)
+            w >= 640 && !shortH -> ((w - 640) / 2).coerceAtLeast(28)
             w <= 340 -> 12
             else -> 16
         }
