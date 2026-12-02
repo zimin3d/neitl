@@ -1,0 +1,392 @@
+package com.neitl.launcher.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.os.SystemClock
+import com.neitl.launcher.ui.ThemeId
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
+
+class Prefs internal constructor(
+    private val sp: SharedPreferences,
+    private val elapsedRealtimeMs: () -> Long
+) {
+    constructor(context: Context) : this(
+        context.getSharedPreferences("neitl_prefs", Context.MODE_PRIVATE),
+        { SystemClock.elapsedRealtime() }
+    )
+
+    fun getBlockOrder(): List<BlockType> {
+        val raw = sp.getString(KEY_BLOCK_ORDER, null) ?: return BlockType.DEFAULT_ORDER
+        val parsed = raw.split(",").mapNotNull { BlockType.fromId(it.trim()) }
+        val missing = BlockType.DEFAULT_ORDER.filter { it !in parsed }
+        return parsed + missing
+    }
+
+    fun setBlockOrder(order: List<BlockType>) {
+        sp.edit().putString(KEY_BLOCK_ORDER, order.joinToString(",") { it.id }).apply()
+    }
+
+    fun getDisabledBlocks(): Set<BlockType> {
+        val raw = sp.getString(KEY_DISABLED_BLOCKS, "") ?: ""
+        if (raw.isBlank()) return emptySet()
+        return raw.split(",").mapNotNull { BlockType.fromId(it.trim()) }.toSet()
+    }
+
+    fun isBlockEnabled(type: BlockType): Boolean = type !in getDisabledBlocks()
+
+    fun setBlockEnabled(type: BlockType, enabled: Boolean) {
+        val current = getDisabledBlocks().toMutableSet()
+        if (enabled) current.remove(type) else current.add(type)
+        sp.edit().putString(KEY_DISABLED_BLOCKS, current.joinToString(",") { it.id }).apply()
+    }
+
+    fun getVisibleBlocks(): List<BlockType> {
+        val disabled = getDisabledBlocks()
+        return getBlockOrder().filter { it !in disabled }
+    }
+
+    fun getCollapsedBlocks(): Set<BlockType> {
+        val raw = sp.getString(KEY_COLLAPSED_BLOCKS, "") ?: ""
+        if (raw.isBlank()) return emptySet()
+        return raw.split(",").mapNotNull { BlockType.fromId(it.trim()) }.toSet()
+    }
+
+    fun isBlockCollapsed(type: BlockType): Boolean = type in getCollapsedBlocks()
+
+    fun toggleBlockCollapsed(type: BlockType): Boolean {
+        val set = getCollapsedBlocks().toMutableSet()
+        val nowCollapsed = if (type in set) {
+            set.remove(type)
+            false
+        } else {
+            set.add(type)
+            true
+        }
+        sp.edit().putString(KEY_COLLAPSED_BLOCKS, set.joinToString(",") { it.id }).apply()
+        return nowCollapsed
+    }
+
+    fun getRightColumnBlocks(): Set<BlockType> {
+        val raw = sp.getString(KEY_RIGHT_COLUMN_BLOCKS, null)
+            ?: return DEFAULT_RIGHT_COLUMN
+        if (raw.isBlank()) return emptySet()
+        return raw.split(",").mapNotNull { BlockType.fromId(it.trim()) }.toSet()
+    }
+
+    fun setBlockColumn(type: BlockType, rightColumn: Boolean) {
+        val set = getRightColumnBlocks().toMutableSet()
+        if (rightColumn) set.add(type) else set.remove(type)
+        sp.edit().putString(KEY_RIGHT_COLUMN_BLOCKS, set.joinToString(",") { it.id }).apply()
+    }
+
+    fun moveBlockTo(source: BlockType, target: BlockType) {
+        if (source == target) return
+        val order = getBlockOrder().toMutableList()
+        val fromIdx = order.indexOf(source)
+        val toIdx = order.indexOf(target)
+        if (fromIdx < 0 || toIdx < 0) return
+        order.removeAt(fromIdx)
+        order.add(toIdx, source)
+        setBlockOrder(order)
+    }
+
+    fun getFavorites(): List<String> {
+        val raw = sp.getString(KEY_FAVORITES, null) ?: return emptyList()
+        if (raw.isBlank()) return emptyList()
+        return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    fun hasInitializedFavorites(): Boolean = sp.contains(KEY_FAVORITES)
+
+    fun setFavorites(packages: List<String>) {
+        sp.edit().putString(KEY_FAVORITES, packages.distinct().joinToString(",")).apply()
+    }
+
+    fun toggleFavorite(packageName: String): Boolean {
+        val list = getFavorites().toMutableList()
+        val added = if (packageName in list) {
+            list.remove(packageName)
+            false
+        } else {
+            list.add(packageName)
+            true
+        }
+        setFavorites(list)
+        return added
+    }
+
+    fun recordLaunch(packageName: String) {
+        val key = "use_$packageName"
+        sp.edit().putInt(key, sp.getInt(key, 0) + 1).apply()
+    }
+
+    fun getLaunchCount(packageName: String): Int = sp.getInt("use_$packageName", 0)
+
+    fun showIcons(): Boolean = sp.getBoolean(KEY_SHOW_ICONS, true)
+
+    fun setShowIcons(show: Boolean) {
+        sp.edit().putBoolean(KEY_SHOW_ICONS, show).apply()
+    }
+
+    fun isLockScreenEnabled(): Boolean = sp.getBoolean(KEY_LOCK_SCREEN, false)
+
+    fun setLockScreenEnabled(enabled: Boolean) {
+        sp.edit().putBoolean(KEY_LOCK_SCREEN, enabled).apply()
+    }
+
+    fun getLockType(): LockType = LockType.fromId(sp.getString(KEY_LOCK_TYPE, LockType.SWIPE.id))
+
+    fun setLockType(type: LockType) {
+        sp.edit().putString(KEY_LOCK_TYPE, type.id).apply()
+    }
+
+    fun getPinLength(): Int = sp.getInt(KEY_LOCK_PIN_LENGTH, 0)
+
+    fun setLockSecret(rawSecret: String, pinLength: Int? = null) {
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val derived = pbkdf2(rawSecret, salt)
+        val encoder = Base64.getEncoder()
+        val encoded = "v2:${encoder.encodeToString(salt)}:${encoder.encodeToString(derived)}"
+        val editor = sp.edit()
+            .putString(KEY_LOCK_SECRET, encoded)
+            .putInt(KEY_LOCK_FAILS, 0)
+            .putLong(KEY_LOCK_UNTIL_ELAPSED, 0L)
+            .remove(KEY_LOCK_UNTIL_LEGACY)
+        if (pinLength != null && pinLength > 0) {
+            editor.putInt(KEY_LOCK_PIN_LENGTH, pinLength)
+        } else {
+            editor.remove(KEY_LOCK_PIN_LENGTH)
+        }
+        editor.apply()
+    }
+
+    fun verifyLockSecret(candidate: String): Boolean {
+        val stored = sp.getString(KEY_LOCK_SECRET, null)
+        if (stored.isNullOrEmpty()) return false
+        return if (stored.startsWith("v2:")) {
+            val parts = stored.split(":")
+            if (parts.size != 3) return false
+            try {
+                val decoder = Base64.getDecoder()
+                val salt = decoder.decode(parts[1])
+                val expected = decoder.decode(parts[2])
+                val actual = pbkdf2(candidate, salt)
+                MessageDigest.isEqual(expected, actual)
+            } catch (_: Exception) {
+                false
+            }
+        } else {
+            val ok = MessageDigest.isEqual(
+                stored.toByteArray(Charsets.UTF_8),
+                legacySha256(candidate).toByteArray(Charsets.UTF_8)
+            )
+            if (ok) {
+                val len = if (getLockType() == LockType.PIN) candidate.length else null
+                setLockSecret(candidate, pinLength = len)
+            }
+            ok
+        }
+    }
+
+    fun getLockoutRemainingSeconds(): Int {
+        val until = sp.getLong(KEY_LOCK_UNTIL_ELAPSED, 0L)
+        if (until <= 0L) return 0
+        val now = elapsedRealtimeMs()
+        val remMs = until - now
+        // Guard against monotonic clock reset across device reboot
+        if (remMs > LOCKOUT_DURATION_MS) {
+            sp.edit().putLong(KEY_LOCK_UNTIL_ELAPSED, 0L).apply()
+            return 0
+        }
+        return if (remMs > 0L) ((remMs + 999L) / 1000L).toInt() else 0
+    }
+
+    fun recordLockFailure(): Int {
+        val fails = sp.getInt(KEY_LOCK_FAILS, 0) + 1
+        val editor = sp.edit().putInt(KEY_LOCK_FAILS, fails)
+        if (fails >= MAX_LOCK_FAILS) {
+            editor.putLong(KEY_LOCK_UNTIL_ELAPSED, elapsedRealtimeMs() + LOCKOUT_DURATION_MS)
+            editor.putInt(KEY_LOCK_FAILS, 0)
+        }
+        editor.apply()
+        return getLockoutRemainingSeconds()
+    }
+
+    fun clearLockFailures() {
+        sp.edit()
+            .putInt(KEY_LOCK_FAILS, 0)
+            .putLong(KEY_LOCK_UNTIL_ELAPSED, 0L)
+            .remove(KEY_LOCK_UNTIL_LEGACY)
+            .apply()
+    }
+
+    fun hasLockSecret(): Boolean = !sp.getString(KEY_LOCK_SECRET, null).isNullOrEmpty()
+
+    fun getThemeId(): ThemeId = ThemeId.fromId(sp.getString(KEY_THEME, ThemeId.OLED.id))
+
+    fun setThemeId(theme: ThemeId) {
+        sp.edit().putString(KEY_THEME, theme.id).apply()
+    }
+
+    private fun pbkdf2(secret: String, salt: ByteArray): ByteArray {
+        val spec = PBEKeySpec(secret.toCharArray(), salt, 65_536, 256)
+        return try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
+    }
+
+    private fun legacySha256(input: String): String {
+        val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    fun getFolders(): List<FolderItem> {
+        val raw = sp.getString(KEY_FOLDERS, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val pkgsArr = obj.optJSONArray("packages") ?: JSONArray()
+                    val pkgs = buildList(pkgsArr.length()) {
+                        for (j in 0 until pkgsArr.length()) {
+                            val p = pkgsArr.optString(j, "")
+                            if (p.isNotEmpty()) add(p)
+                        }
+                    }
+                    val name = obj.optString("name", "").trim()
+                    if (name.isNotEmpty()) {
+                        add(
+                            FolderItem(
+                                id = obj.optString("id", "f_$i"),
+                                name = name,
+                                packages = pkgs
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveFolders(folders: List<FolderItem>) {
+        val arr = JSONArray()
+        folders.forEach { folder ->
+            val pkgsArr = JSONArray()
+            folder.packages.distinct().forEach { pkgsArr.put(it) }
+            arr.put(
+                JSONObject().apply {
+                    put("id", folder.id)
+                    put("name", folder.name)
+                    put("packages", pkgsArr)
+                }
+            )
+        }
+        sp.edit().putString(KEY_FOLDERS, arr.toString()).apply()
+    }
+
+    fun getWidgets(): List<WidgetEntry> {
+        val raw = sp.getString(KEY_WIDGETS, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val id = obj.optInt("id", -1)
+                    val h = obj.optInt("heightDp", 180).coerceIn(90, 460)
+                    if (id >= 0) add(WidgetEntry(appWidgetId = id, heightDp = h))
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveWidgets(widgets: List<WidgetEntry>) {
+        val arr = JSONArray()
+        widgets.forEach { w ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", w.appWidgetId)
+                    put("heightDp", w.heightDp)
+                }
+            )
+        }
+        sp.edit().putString(KEY_WIDGETS, arr.toString()).apply()
+    }
+
+    fun getNotes(): List<NoteItem> {
+        val raw = sp.getString(KEY_NOTES, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    add(
+                        NoteItem(
+                            id = obj.optLong("id", i.toLong()),
+                            text = obj.optString("text", ""),
+                            done = obj.optBoolean("done", false)
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveNotes(notes: List<NoteItem>) {
+        val arr = JSONArray()
+        notes.forEach { note ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", note.id)
+                    put("text", note.text)
+                    put("done", note.done)
+                }
+            )
+        }
+        sp.edit().putString(KEY_NOTES, arr.toString()).apply()
+    }
+
+    companion object {
+        private const val KEY_BLOCK_ORDER = "block_order"
+        private const val KEY_DISABLED_BLOCKS = "disabled_blocks"
+        private const val KEY_COLLAPSED_BLOCKS = "collapsed_blocks"
+        private const val KEY_RIGHT_COLUMN_BLOCKS = "right_column_blocks"
+        private const val KEY_FAVORITES = "favorites"
+        private const val KEY_FOLDERS = "folders"
+        private const val KEY_WIDGETS = "widgets"
+        private const val KEY_NOTES = "notes"
+        private const val KEY_SHOW_ICONS = "show_icons"
+        private const val KEY_LOCK_SCREEN = "lock_screen_enabled"
+        private const val KEY_LOCK_TYPE = "lock_type"
+        private const val KEY_LOCK_SECRET = "lock_secret_hash"
+        private const val KEY_LOCK_PIN_LENGTH = "lock_pin_length"
+        private const val KEY_LOCK_FAILS = "lock_failed_attempts"
+        private const val KEY_LOCK_UNTIL_LEGACY = "lockout_until_ms"
+        private const val KEY_LOCK_UNTIL_ELAPSED = "lockout_until_elapsed_ms"
+        private const val KEY_THEME = "theme_id"
+
+        internal const val MAX_LOCK_FAILS = 5
+        internal const val LOCKOUT_DURATION_MS = 30_000L
+
+        private val DEFAULT_RIGHT_COLUMN = setOf(
+            BlockType.NOTIFICATIONS,
+            BlockType.NOTES,
+            BlockType.CALENDAR,
+            BlockType.WIDGETS
+        )
+    }
+}

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NEITL</string>
+    <string name="notification_service_label">NEITL Уведомления и Медиа</string>
+    <string name="settings_title">НАСТРОЙКИ</string>
+    <string name="search_hint">поиск приложений или 2+2...</string>
+    <string name="drawer_search_hint">фильтр приложений...</string>
+    <string name="note_hint">новая заметка...</string>
+    <string name="section_favorites">ИЗБРАННОЕ</string>
+    <string name="section_media">МЕДИА</string>
+    <string name="section_notifications">УВЕДОМЛЕНИЯ</string>
+    <string name="section_notes">ЗАМЕТКИ</string>
+    <string name="section_calendar">КАЛЕНДАРЬ</string>
+    <string name="section_system">СИСТЕМА</string>
+    <string name="grant_notifications">[→ разрешить доступ к уведомлениям]</string>
+    <string name="grant_calendar">[→ разрешить доступ к календарю]</string>
+    <string name="no_notifications">нет активных уведомлений</string>
+    <string name="no_events">ближайших событий нет</string>
+    <string name="no_notes">список пуст</string>
+    <string name="copied_to_clipboard">Скопировано</string>
+</resources>

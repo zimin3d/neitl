@@ -1,0 +1,92 @@
+package com.neitl.launcher.data
+
+import android.app.PendingIntent
+
+enum class BlockType(val id: String, val label: String) {
+    HEADER("header", "Часы, дата и батарея"),
+    SEARCH("search", "Поиск и калькулятор"),
+    FAVORITES("favorites", "Избранные приложения"),
+    MEDIA("media", "Управление музыкой"),
+    NOTIFICATIONS("notifications", "Лента уведомлений"),
+    NOTES("notes", "Заметки / список дел"),
+    CALENDAR("calendar", "Календарь"),
+    WIDGETS("widgets", "Виджеты Android"),
+    SYSTEM("system", "Статус системы");
+
+    companion object {
+        fun fromId(id: String): BlockType? = entries.firstOrNull { it.id == id }
+        val DEFAULT_ORDER: List<BlockType> = entries.toList()
+    }
+}
+
+data class AppItem(
+    val packageName: String,
+    val label: String,
+    val labelLower: String = label.lowercase()
+)
+
+data class FolderItem(
+    val id: String,
+    val name: String,
+    val packages: List<String>
+)
+
+data class WidgetEntry(
+    val appWidgetId: Int,
+    val heightDp: Int = 180
+)
+
+enum class LockType(val id: String, val label: String) {
+    SWIPE("swipe", "Свайп"),
+    PIN("pin", "PIN-код"),
+    PATTERN("pattern", "Графический ключ"),
+    PASSWORD("password", "Пароль");
+
+    companion object {
+        fun fromId(id: String?): LockType = entries.firstOrNull { it.id == id } ?: SWIPE
+    }
+}
+
+data class NoteItem(
+    val id: Long,
+    val text: String,
+    val done: Boolean = false
+)
+
+data class NotifItem(
+    val key: String,
+    val packageName: String,
+    val appName: String,
+    val title: String,
+    val text: String,
+    val postTime: Long,
+    val contentIntent: PendingIntent?,
+    val isClearable: Boolean
+)
+
+data class CalendarEventItem(
+    val id: Long,
+    val title: String,
+    val beginMillis: Long,
+    val endMillis: Long,
+    val allDay: Boolean
+)
+
+data class MediaState(
+    val active: Boolean = false,
+    val isPlaying: Boolean = false,
+    val title: String = "",
+    val artist: String = "",
+    val packageName: String = ""
+)
+
+data class SystemSnapshot(
+    val batteryPercent: Int,
+    val isCharging: Boolean,
+    val batteryTempC: Float,
+    val ramUsedGb: Float,
+    val ramTotalGb: Float,
+    val storageFreeGb: Float,
+    val storageTotalGb: Float,
+    val networkLabel: String
+)

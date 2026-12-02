@@ -1,0 +1,3 @@
+-keep class com.neitl.launcher.service.NeitlNotificationService { *; }
+-keep class com.neitl.launcher.service.LockScreenService { *; }
+-keep class com.neitl.launcher.service.BootReceiver { *; }
