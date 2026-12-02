@@ -40,6 +40,7 @@ import com.neitl.launcher.provider.MediaProvider
 import com.neitl.launcher.provider.SystemStatusProvider
 import com.neitl.launcher.service.LockScreenService
 import com.neitl.launcher.service.NeitlNotificationService
+import com.neitl.launcher.ui.blocks.CalendarBlockController
 import com.neitl.launcher.ui.blocks.FavoritesBlockController
 import com.neitl.launcher.ui.blocks.InfoBlocksController
 import com.neitl.launcher.ui.blocks.LauncherDialogs
@@ -73,6 +74,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var favoritesBlock: FavoritesBlockController
     private lateinit var notificationsBlock: NotificationsBlockController
     private lateinit var notesBlock: NotesBlockController
+    private lateinit var calendarBlock: CalendarBlockController
     private lateinit var widgetsBlock: WidgetsBlockController
     private lateinit var infoBlocks: InfoBlocksController
 
@@ -83,18 +85,19 @@ class MainActivity : AppCompatActivity() {
     private val ruLocale = Locale("ru", "RU")
     private val timeFmt = SimpleDateFormat("HH:mm", ruLocale)
     private val dateFmt = SimpleDateFormat("EEE, dd MMM", ruLocale)
-    private val eventDayFmt = SimpleDateFormat("dd MMM", ruLocale)
 
     private val systemTickRunnable = object : Runnable {
         override fun run() {
-            infoBlocks.updateSystem()
-            mainHandler.postDelayed(this, 5000L)
+            if (isSystemBlockActive()) {
+                infoBlocks.updateSystem()
+                mainHandler.postDelayed(this, SYSTEM_TICK_MS)
+            }
         }
     }
 
     private val timeAndBatteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            infoBlocks.updateClockAndBattery()
+            infoBlocks.updateClockAndBattery(intent)
         }
     }
     private var receiverRegistered = false
@@ -185,6 +188,16 @@ class MainActivity : AppCompatActivity() {
             prefs = prefs
         )
 
+        calendarBlock = CalendarBlockController(
+            ui = uiChrome,
+            calendarProvider = calendarProvider,
+            bgExecutor = bgExecutor,
+            mainHandler = mainHandler,
+            timeFmt = timeFmt,
+            readCalReqCode = REQ_CALENDAR,
+            writeCalReqCode = REQ_WRITE_CALENDAR
+        )
+
         widgetsBlock = WidgetsBlockController(
             ui = uiChrome,
             prefs = prefs,
@@ -195,7 +208,6 @@ class MainActivity : AppCompatActivity() {
 
         infoBlocks = InfoBlocksController(
             ui = uiChrome,
-            calendarProvider = calendarProvider,
             systemProvider = systemProvider,
             mediaProvider = mediaProvider,
             bgExecutor = bgExecutor,
@@ -203,10 +215,8 @@ class MainActivity : AppCompatActivity() {
             ruLocale = ruLocale,
             timeFmt = timeFmt,
             dateFmt = dateFmt,
-            eventDayFmt = eventDayFmt,
             isTwoColumnProvider = ::isTwoColumnLayout,
-            onOpenDrawer = { drawerLayout.openDrawer(GravityCompat.START) },
-            calendarReqCode = REQ_CALENDAR
+            onOpenDrawer = { drawerLayout.openDrawer(GravityCompat.START) }
         )
 
         setupInsets()
@@ -265,7 +275,19 @@ class MainActivity : AppCompatActivity() {
         feedContainer.requestFocus()
 
         mainHandler.removeCallbacks(systemTickRunnable)
-        mainHandler.postDelayed(systemTickRunnable, 5000L)
+        if (isSystemBlockActive()) {
+            mainHandler.postDelayed(systemTickRunnable, SYSTEM_TICK_MS)
+        }
+    }
+
+    private fun isSystemBlockActive(): Boolean =
+        prefs.isBlockEnabled(BlockType.SYSTEM) && !prefs.isBlockCollapsed(BlockType.SYSTEM)
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (::appRepo.isInitialized) {
+            appRepo.trimMemory(level)
+        }
     }
 
     override fun onPause() {
@@ -331,7 +353,13 @@ class MainActivity : AppCompatActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_CALENDAR && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            infoBlocks.updateCalendar()
+            calendarBlock.update(forceRefresh = true)
+        } else if (requestCode == REQ_WRITE_CALENDAR) {
+            val writeGranted = permissions.indices.any { i ->
+                permissions[i] == android.Manifest.permission.WRITE_CALENDAR &&
+                    grantResults.getOrNull(i) == PackageManager.PERMISSION_GRANTED
+            }
+            calendarBlock.onWritePermissionResult(writeGranted)
         }
     }
 
@@ -347,9 +375,11 @@ class MainActivity : AppCompatActivity() {
         infoBlocks.updateMedia()
         notificationsBlock.update()
         notesBlock.update()
-        infoBlocks.updateCalendar()
+        calendarBlock.update()
         widgetsBlock.update()
-        infoBlocks.updateSystem()
+        if (isSystemBlockActive()) {
+            infoBlocks.updateSystem()
+        }
     }
 
     private fun syncLockVisibilityAndGuard(): Boolean {
@@ -583,7 +613,7 @@ class MainActivity : AppCompatActivity() {
                 BlockType.MEDIA -> infoBlocks.buildMedia()
                 BlockType.NOTIFICATIONS -> notificationsBlock.build()
                 BlockType.NOTES -> notesBlock.build()
-                BlockType.CALENDAR -> infoBlocks.buildCalendar()
+                BlockType.CALENDAR -> calendarBlock.build()
                 BlockType.WIDGETS -> widgetsBlock.build()
                 BlockType.SYSTEM -> infoBlocks.buildSystem()
             }
@@ -650,10 +680,13 @@ class MainActivity : AppCompatActivity() {
         favoritesBlock.clearViews()
         notificationsBlock.clearViews()
         notesBlock.clearViews()
+        calendarBlock.clearViews()
         widgetsBlock.clearViews()
     }
 
     companion object {
         private const val REQ_CALENDAR = 102
+        private const val REQ_WRITE_CALENDAR = 106
+        private const val SYSTEM_TICK_MS = 20_000L
     }
 }

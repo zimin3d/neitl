@@ -1,10 +1,15 @@
 package com.neitl.launcher.data
 
+import android.app.ActivityManager
 import android.content.BroadcastReceiver
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Handler
@@ -13,15 +18,25 @@ import android.provider.Settings
 import android.util.LruCache
 import android.widget.ImageView
 import androidx.core.content.ContextCompat
+import com.neitl.launcher.update.AppUpdater
 import java.util.concurrent.Executors
 
-class AppRepository(private val context: Context) {
+class AppRepository(context: Context) {
 
-    private val executor = Executors.newSingleThreadExecutor()
-    private val iconExecutor = Executors.newFixedThreadPool(2)
+    private val appContext = context.applicationContext
+    private val isLowRam: Boolean =
+        (appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
+    private val workerPool = Executors.newFixedThreadPool(if (isLowRam) 1 else 2)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val listeners = mutableSetOf<() -> Unit>()
-    private val iconCache = LruCache<String, Drawable>(150)
+    private val iconSizePx: Int = (24f * appContext.resources.displayMetrics.density).toInt().coerceAtLeast(24)
+
+    private val maxCacheBytes: Int = if (isLowRam) 2 * 1024 * 1024 else 4 * 1024 * 1024
+    private val iconCache = object : LruCache<String, BitmapDrawable>(maxCacheBytes) {
+        override fun sizeOf(key: String, value: BitmapDrawable): Int {
+            return value.bitmap?.allocationByteCount?.coerceAtLeast(1) ?: 1024
+        }
+    }
 
     @Volatile
     private var cachedApps: List<AppItem> = emptyList()
@@ -55,7 +70,7 @@ class AppRepository(private val context: Context) {
                 addDataScheme("package")
             }
             ContextCompat.registerReceiver(
-                context,
+                appContext,
                 pkgReceiver,
                 filter,
                 ContextCompat.RECEIVER_NOT_EXPORTED
@@ -68,14 +83,24 @@ class AppRepository(private val context: Context) {
     fun stop() {
         if (receiverRegistered) {
             try {
-                context.unregisterReceiver(pkgReceiver)
+                appContext.unregisterReceiver(pkgReceiver)
             } catch (_: Exception) {
             }
             receiverRegistered = false
         }
         listeners.clear()
-        executor.shutdownNow()
-        iconExecutor.shutdownNow()
+        iconCache.evictAll()
+        workerPool.shutdownNow()
+    }
+
+    fun trimMemory(level: Int) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        ) {
+            iconCache.evictAll()
+        } else {
+            iconCache.trimToSize(maxCacheBytes / 2)
+        }
     }
 
     fun addListener(listener: () -> Unit) {
@@ -89,15 +114,15 @@ class AppRepository(private val context: Context) {
     fun getAllApps(): List<AppItem> = cachedApps
 
     fun reload() {
-        if (executor.isShutdown) return
+        if (workerPool.isShutdown) return
         try {
-            executor.execute {
-                val pm = context.packageManager
+            workerPool.execute {
+                val pm = appContext.packageManager
                 val intent = Intent(Intent.ACTION_MAIN, null).apply {
                     addCategory(Intent.CATEGORY_LAUNCHER)
                 }
                 val resolved = pm.queryIntentActivities(intent, 0)
-                val myPkg = context.packageName
+                val myPkg = appContext.packageName
                 val seen = HashSet<String>()
                 val list = ArrayList<AppItem>(resolved.size)
                 for (ri in resolved) {
@@ -151,10 +176,13 @@ class AppRepository(private val context: Context) {
     }
 
     fun launch(packageName: String, prefs: Prefs): Boolean {
-        val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
+        val intent = appContext.packageManager.getLaunchIntentForPackage(packageName) ?: return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (packageName == AppUpdater.PHONE_PACKAGE || packageName == AppUpdater.SMS_PACKAGE) {
+            intent.putExtra(EXTRA_THEME, prefs.getThemeId().id)
+        }
         return try {
-            context.startActivity(intent)
+            appContext.startActivity(intent)
             prefs.recordLaunch(packageName)
             true
         } catch (_: Exception) {
@@ -168,7 +196,7 @@ class AppRepository(private val context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         try {
-            context.startActivity(intent)
+            appContext.startActivity(intent)
         } catch (_: Exception) {
         }
     }
@@ -179,7 +207,7 @@ class AppRepository(private val context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         try {
-            context.startActivity(intent)
+            appContext.startActivity(intent)
         } catch (_: Exception) {
         }
     }
@@ -187,8 +215,8 @@ class AppRepository(private val context: Context) {
     fun getAppLabel(packageName: String): String {
         cachedApps.firstOrNull { it.packageName == packageName }?.let { return it.label }
         return try {
-            val info = context.packageManager.getApplicationInfo(packageName, 0)
-            context.packageManager.getApplicationLabel(info).toString()
+            val info = appContext.packageManager.getApplicationInfo(packageName, 0)
+            appContext.packageManager.getApplicationLabel(info).toString()
         } catch (_: PackageManager.NameNotFoundException) {
             packageName.substringAfterLast('.')
         }
@@ -202,19 +230,20 @@ class AppRepository(private val context: Context) {
             return
         }
         imageView.setImageDrawable(null)
-        if (iconExecutor.isShutdown) return
+        if (workerPool.isShutdown) return
         try {
-            iconExecutor.execute {
-                val drawable = try {
-                    context.packageManager.getApplicationIcon(packageName)
+            workerPool.execute {
+                val raw = try {
+                    appContext.packageManager.getApplicationIcon(packageName)
                 } catch (_: Exception) {
                     null
                 }
-                if (drawable != null) {
-                    iconCache.put(packageName, drawable)
+                val scaled = raw?.let { downsampleToBitmapDrawable(it) }
+                if (scaled != null) {
+                    iconCache.put(packageName, scaled)
                     mainHandler.post {
                         if (imageView.tag == packageName) {
-                            imageView.setImageDrawable(drawable)
+                            imageView.setImageDrawable(scaled)
                         }
                     }
                 }
@@ -223,7 +252,18 @@ class AppRepository(private val context: Context) {
         }
     }
 
+    private fun downsampleToBitmapDrawable(drawable: Drawable): BitmapDrawable {
+        val size = iconSizePx
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        drawable.setBounds(0, 0, size, size)
+        drawable.draw(canvas)
+        return BitmapDrawable(appContext.resources, bmp)
+    }
+
     companion object {
+        const val EXTRA_THEME = "com.neitl.EXTRA_THEME"
+
         fun filterAndRank(
             apps: List<AppItem>,
             query: String,

@@ -8,16 +8,25 @@ import android.os.Looper
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.util.LruCache
 import com.neitl.launcher.data.NotifItem
 import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 class NeitlNotificationService : NotificationListenerService() {
+
+    private val labelCache = LruCache<String, String>(64)
+    private val bgExecutor = Executors.newSingleThreadScheduledExecutor()
+    @Volatile
+    private var pendingRefresh: ScheduledFuture<*>? = null
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         instanceRef = WeakReference(this)
-        refreshSnapshot()
+        scheduleRefresh(delayMs = 0L)
     }
 
     override fun onListenerDisconnected() {
@@ -28,11 +37,26 @@ class NeitlNotificationService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        refreshSnapshot()
+        scheduleRefresh(delayMs = DEBOUNCE_MS)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        refreshSnapshot()
+        scheduleRefresh(delayMs = DEBOUNCE_MS)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        pendingRefresh?.cancel(false)
+        bgExecutor.shutdownNow()
+    }
+
+    private fun scheduleRefresh(delayMs: Long) {
+        if (bgExecutor.isShutdown) return
+        try {
+            pendingRefresh?.cancel(false)
+            pendingRefresh = bgExecutor.schedule({ refreshSnapshot() }, delayMs, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+        }
     }
 
     private fun refreshSnapshot() {
@@ -47,7 +71,6 @@ class NeitlNotificationService : NotificationListenerService() {
         for (sbn in active) {
             if (sbn.packageName == packageName) continue
             val notif = sbn.notification ?: continue
-            // Skip group summary duplicates and low-priority ongoing system clutter
             if ((notif.flags and Notification.FLAG_GROUP_SUMMARY) != 0) continue
             if (sbn.isOngoing && (notif.flags and Notification.FLAG_FOREGROUND_SERVICE) != 0) continue
 
@@ -59,9 +82,9 @@ class NeitlNotificationService : NotificationListenerService() {
 
             if (title.isEmpty() && text.isEmpty()) continue
 
-            val appName = try {
+            val appName = labelCache.get(sbn.packageName) ?: try {
                 val ai = pm.getApplicationInfo(sbn.packageName, 0)
-                pm.getApplicationLabel(ai).toString()
+                pm.getApplicationLabel(ai).toString().also { labelCache.put(sbn.packageName, it) }
             } catch (_: Exception) {
                 sbn.packageName.substringAfterLast('.')
             }
@@ -75,7 +98,8 @@ class NeitlNotificationService : NotificationListenerService() {
                     text = text,
                     postTime = sbn.postTime,
                     contentIntent = notif.contentIntent,
-                    isClearable = sbn.isClearable
+                    isClearable = sbn.isClearable,
+                    visibility = notif.visibility
                 )
             )
         }
@@ -85,6 +109,7 @@ class NeitlNotificationService : NotificationListenerService() {
     }
 
     companion object {
+        private const val DEBOUNCE_MS = 150L
         private val mainHandler = Handler(Looper.getMainLooper())
         private val listeners = CopyOnWriteArraySet<(List<NotifItem>) -> Unit>()
 
@@ -114,7 +139,7 @@ class NeitlNotificationService : NotificationListenerService() {
         }
 
         fun requestRefresh() {
-            instanceRef?.get()?.refreshSnapshot()
+            instanceRef?.get()?.scheduleRefresh(delayMs = 0L)
         }
 
         fun dismiss(key: String) {

@@ -38,6 +38,7 @@ class DrawerAppAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
         val v = LayoutInflater.from(parent.context)
             .inflate(R.layout.item_drawer_app, parent, false)
+        v.background = ThemeManager.rowRippleDrawable(theme)
         return Holder(v)
     }
 
@@ -53,7 +54,6 @@ class DrawerAppAdapter(
         holder.label.text = app.label
         holder.label.setTextColor(theme.textPrimary)
         holder.star.setTextColor(theme.textSecondary)
-        holder.itemView.background = ThemeManager.rowRippleDrawable(theme)
         holder.star.visibility = if (app.packageName in favorites) View.VISIBLE else View.GONE
         holder.itemView.setOnClickListener { onClick(app) }
         holder.itemView.setOnLongClickListener {

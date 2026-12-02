@@ -149,4 +149,16 @@ class AppUpdaterTest {
         assertTrue(AppUpdater.resolveSuiteStatus(null, null) is SuiteAppStatus.NoReleaseYet)
         assertTrue(AppUpdater.resolveSuiteStatus("1.0.0", null) is SuiteAppStatus.NoReleaseYet)
     }
+
+    @Test
+    fun enforcesStrictRedirectHostAllowlist() {
+        assertTrue(AppUpdater.isAllowedHost("https://api.github.com/repos/zimin3d/neitl/releases/latest"))
+        assertTrue(AppUpdater.isAllowedHost("https://github.com/zimin3d/neitl/releases/download/v1.0.0/NEITL.apk"))
+        assertTrue(AppUpdater.isAllowedHost("https://objects.githubusercontent.com/foo/bar.apk"))
+        assertTrue(AppUpdater.isAllowedHost("https://release-assets.githubusercontent.com/foo/bar.apk"))
+
+        assertFalse(AppUpdater.isAllowedHost("https://evil.example.com/NEITL.apk"))
+        assertFalse(AppUpdater.isAllowedHost("https://github.com.evil.com/NEITL.apk"))
+        assertFalse(AppUpdater.isAllowedHost("not-a-url"))
+    }
 }

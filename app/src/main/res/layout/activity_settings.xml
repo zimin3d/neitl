@@ -1,277 +1,76 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/settingsScroll"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/settingsOuter"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg_black"
-    android:clipToPadding="false"
-    android:overScrollMode="never">
+    android:orientation="vertical"
+    android:paddingHorizontal="14dp"
+    android:paddingTop="12dp"
+    android:paddingBottom="12dp">
 
     <LinearLayout
-        android:id="@+id/settingsRoot"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingHorizontal="16dp"
-        android:paddingTop="14dp"
-        android:paddingBottom="32dp">
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingBottom="14dp">
-
-            <TextView
-                android:id="@+id/btnBack"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minHeight="44dp"
-                android:gravity="center"
-                android:background="@drawable/bg_chip"
-                android:fontFamily="monospace"
-                android:paddingHorizontal="12dp"
-                android:paddingVertical="8dp"
-                android:text="← НАЗАД"
-                android:textColor="@color/text_primary"
-                android:textSize="12sp" />
-
-            <TextView
-                android:id="@+id/settingsHeaderTitle"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:fontFamily="monospace"
-                android:gravity="end"
-                android:letterSpacing="0.08"
-                android:text="NEITL // НАСТРОЙКИ"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
-        </LinearLayout>
-
-        <View
-            android:id="@+id/dividerTop"
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:background="@color/border_subtle" />
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingBottom="10dp">
 
         <TextView
-            android:id="@+id/labelBlocksSection"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:fontFamily="monospace"
-            android:letterSpacing="0.08"
-            android:paddingTop="16dp"
-            android:paddingBottom="8dp"
-            android:text="БЛОКИ И ПОРЯДОК"
-            android:textColor="@color/text_secondary"
-            android:textSize="11sp" />
-
-        <LinearLayout
-            android:id="@+id/blocksContainer"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical" />
-
-        <TextView
-            android:id="@+id/btnTheme"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:background="@drawable/bg_chip"
-            android:fontFamily="monospace"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="10dp"
-            android:text="[→] Тема оформления: AMOLED Чёрная"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp" />
-
-        <TextView
-            android:id="@+id/btnToggleIcons"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:background="@drawable/bg_chip"
-            android:fontFamily="monospace"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="10dp"
-            android:text="[x] Показывать ярлыки приложений"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp" />
-
-        <TextView
-            android:id="@+id/btnToggleLockScreen"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:background="@drawable/bg_chip"
-            android:fontFamily="monospace"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="10dp"
-            android:text="[ ] Минималистичный экран блокировки"
-            android:textColor="@color/text_muted"
-            android:textSize="13sp" />
-
-        <TextView
-            android:id="@+id/btnLockType"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:background="@drawable/bg_chip"
-            android:fontFamily="monospace"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="10dp"
-            android:text="[→] Тип блокировки: Свайп"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp" />
-
-        <TextView
-            android:id="@+id/btnPreviewLockScreen"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:background="@drawable/bg_chip"
-            android:fontFamily="monospace"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="10dp"
-            android:text="[→] Открыть экран блокировки (превью)"
-            android:textColor="@color/text_secondary"
-            android:textSize="12.5sp" />
-
-        <View
-            android:id="@+id/dividerBottom"
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginTop="14dp"
-            android:background="@color/border_subtle" />
-
-        <TextView
-            android:id="@+id/labelSystemSection"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:fontFamily="monospace"
-            android:letterSpacing="0.08"
-            android:paddingTop="16dp"
-            android:paddingBottom="8dp"
-            android:text="СИСТЕМА И РАЗРЕШЕНИЯ"
-            android:textColor="@color/text_secondary"
-            android:textSize="11sp" />
-
-        <TextView
-            android:id="@+id/btnDefaultHome"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="8dp"
-            android:background="@drawable/bg_chip"
-            android:fontFamily="monospace"
-            android:paddingHorizontal="12dp"
-            android:paddingVertical="11dp"
-            android:text="[→] Сделать лаунчером по умолчанию"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp" />
-
-        <TextView
-            android:id="@+id/btnNotifPerm"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="8dp"
-            android:background="@drawable/bg_chip"
-            android:fontFamily="monospace"
-            android:paddingHorizontal="12dp"
-            android:paddingVertical="11dp"
-            android:text="[→] Доступ к уведомлениям и медиа"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp" />
-
-        <TextView
-            android:id="@+id/btnCalPerm"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="8dp"
-            android:background="@drawable/bg_chip"
-            android:fontFamily="monospace"
-            android:paddingHorizontal="12dp"
-            android:paddingVertical="11dp"
-            android:text="[→] Доступ к календарю"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp" />
-
-        <TextView
-            android:id="@+id/btnOverlayPerm"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="8dp"
-            android:background="@drawable/bg_chip"
-            android:fontFamily="monospace"
-            android:paddingHorizontal="12dp"
-            android:paddingVertical="11dp"
-            android:text="[→] Поверх других окон (экран блокировки)"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp" />
-
-        <TextView
-            android:id="@+id/btnPostNotifPerm"
-            android:layout_width="match_parent"
+            android:id="@+id/btnBack"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_chip"
             android:fontFamily="monospace"
-            android:paddingHorizontal="12dp"
-            android:paddingVertical="11dp"
-            android:text="[→] Показ уведомлений сервиса"
-            android:textColor="@color/text_primary"
-            android:textSize="13sp"
-            android:visibility="gone" />
-
-        <View
-            android:id="@+id/dividerUpdates"
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:layout_marginTop="14dp"
-            android:background="@color/border_subtle" />
-
-        <TextView
-            android:id="@+id/labelUpdatesSection"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:fontFamily="monospace"
-            android:letterSpacing="0.08"
-            android:paddingTop="16dp"
-            android:paddingBottom="8dp"
-            android:text="ОБНОВЛЕНИЯ NEITL"
-            android:textColor="@color/text_secondary"
-            android:textSize="11sp" />
-
-        <TextView
-            android:id="@+id/btnCheckUpdate"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="8dp"
+            android:gravity="center"
             android:minHeight="44dp"
-            android:gravity="center_vertical"
-            android:background="@drawable/bg_chip"
-            android:fontFamily="monospace"
             android:paddingHorizontal="12dp"
-            android:paddingVertical="10dp"
-            android:text="[ПРОВЕРИТЬ ВСЕ]"
+            android:paddingVertical="8dp"
+            android:text="← НАЗАД"
             android:textColor="@color/text_primary"
-            android:textSize="13sp" />
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/settingsHeaderTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:fontFamily="monospace"
+            android:gravity="end"
+            android:letterSpacing="0.08"
+            android:text="NEITL // НАСТРОЙКИ"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/settingsTabBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="10dp"
+        android:orientation="horizontal" />
+
+    <View
+        android:id="@+id/dividerTop"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/border_subtle" />
+
+    <ScrollView
+        android:id="@+id/settingsScroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:overScrollMode="never"
+        android:paddingTop="12dp"
+        android:paddingBottom="24dp">
 
         <LinearLayout
-            android:id="@+id/suiteAppsContainer"
+            android:id="@+id/settingsContent"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical" />
+    </ScrollView>
 
-        <TextView
-            android:id="@+id/txtUpdateStatus"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:fontFamily="monospace"
-            android:paddingTop="4dp"
-            android:textColor="@color/text_muted"
-            android:textSize="11.5sp"
-            android:visibility="gone" />
-
-    </LinearLayout>
-</ScrollView>
+</LinearLayout>

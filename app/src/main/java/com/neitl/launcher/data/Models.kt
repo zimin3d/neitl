@@ -2,16 +2,16 @@ package com.neitl.launcher.data
 
 import android.app.PendingIntent
 
-enum class BlockType(val id: String, val label: String) {
-    HEADER("header", "Часы, дата и батарея"),
-    SEARCH("search", "Поиск и калькулятор"),
-    FAVORITES("favorites", "Избранные приложения"),
-    MEDIA("media", "Управление музыкой"),
-    NOTIFICATIONS("notifications", "Лента уведомлений"),
-    NOTES("notes", "Заметки / список дел"),
-    CALENDAR("calendar", "Календарь"),
-    WIDGETS("widgets", "Виджеты Android"),
-    SYSTEM("system", "Статус системы");
+enum class BlockType(val id: String, val label: String, val shortLabel: String) {
+    HEADER("header", "Часы, дата и батарея", "Часы и батарея"),
+    SEARCH("search", "Поиск и калькулятор", "Поиск"),
+    FAVORITES("favorites", "Избранные приложения", "Избранное"),
+    MEDIA("media", "Управление музыкой", "Музыка"),
+    NOTIFICATIONS("notifications", "Лента уведомлений", "Уведомления"),
+    NOTES("notes", "Заметки / список дел", "Заметки"),
+    CALENDAR("calendar", "Календарь", "Календарь"),
+    WIDGETS("widgets", "Виджеты Android", "Виджеты"),
+    SYSTEM("system", "Статус системы", "Система");
 
     companion object {
         fun fromId(id: String): BlockType? = entries.firstOrNull { it.id == id }
@@ -61,7 +61,8 @@ data class NotifItem(
     val text: String,
     val postTime: Long,
     val contentIntent: PendingIntent?,
-    val isClearable: Boolean
+    val isClearable: Boolean,
+    val visibility: Int = 1
 )
 
 data class CalendarEventItem(
@@ -70,6 +71,14 @@ data class CalendarEventItem(
     val beginMillis: Long,
     val endMillis: Long,
     val allDay: Boolean
+)
+
+data class WritableCalendar(
+    val id: Long,
+    val displayName: String,
+    val accountName: String,
+    val accountType: String,
+    val isPrimary: Boolean
 )
 
 data class MediaState(

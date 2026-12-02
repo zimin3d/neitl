@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -12,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
@@ -36,27 +38,34 @@ import com.neitl.launcher.update.ReleaseInfo
 import com.neitl.launcher.update.SuiteApp
 import com.neitl.launcher.update.SuiteAppStatus
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class SettingsActivity : AppCompatActivity() {
 
+    private enum class Tab(val label: String) {
+        APPEARANCE("ВИД"),
+        SCREEN("ЭКРАН"),
+        SECURITY("ЗАЩИТА"),
+        SYSTEM("СИСТЕМА")
+    }
+
     private lateinit var prefs: Prefs
-    private lateinit var blocksContainer: LinearLayout
-    private lateinit var btnTheme: TextView
-    private lateinit var btnToggleIcons: TextView
-    private lateinit var btnToggleLockScreen: TextView
-    private lateinit var btnLockType: TextView
-    private lateinit var btnNotifPerm: TextView
-    private lateinit var btnCalPerm: TextView
-    private lateinit var btnOverlayPerm: TextView
-    private lateinit var btnPostNotifPerm: TextView
-    private lateinit var btnCheckUpdate: TextView
-    private lateinit var suiteAppsContainer: LinearLayout
-    private lateinit var txtUpdateStatus: TextView
+    private lateinit var outerLayout: LinearLayout
+    private lateinit var headerTitle: TextView
+    private lateinit var btnBack: TextView
+    private lateinit var tabBar: LinearLayout
+    private lateinit var dividerTop: View
+    private lateinit var scrollView: ScrollView
+    private lateinit var contentContainer: LinearLayout
+
     private var theme: ThemePalette = ThemeManager.palette(ThemeId.OLED)
+    private var activeTab: Tab = Tab.APPEARANCE
     private var checkingAll = false
     private var downloadingAppId: String? = null
     private var pendingInstallApk: File? = null
+    private var updateBannerText: String? = null
+    private var updateBannerColor: Int = 0
     private val suiteStates = mutableMapOf<String, SuiteAppStatus>().apply {
         AppUpdater.SUITE_APPS.forEach { put(it.id, SuiteAppStatus.NotChecked) }
     }
@@ -69,130 +78,40 @@ class SettingsActivity : AppCompatActivity() {
         setContentView(R.layout.activity_settings)
 
         prefs = Prefs(this)
-        blocksContainer = findViewById(R.id.blocksContainer)
-        btnTheme = findViewById(R.id.btnTheme)
-        btnToggleIcons = findViewById(R.id.btnToggleIcons)
-        btnToggleLockScreen = findViewById(R.id.btnToggleLockScreen)
-        btnLockType = findViewById(R.id.btnLockType)
-        btnNotifPerm = findViewById(R.id.btnNotifPerm)
-        btnCalPerm = findViewById(R.id.btnCalPerm)
-        btnOverlayPerm = findViewById(R.id.btnOverlayPerm)
-        btnPostNotifPerm = findViewById(R.id.btnPostNotifPerm)
-        btnCheckUpdate = findViewById(R.id.btnCheckUpdate)
-        suiteAppsContainer = findViewById(R.id.suiteAppsContainer)
-        txtUpdateStatus = findViewById(R.id.txtUpdateStatus)
+        outerLayout = findViewById(R.id.settingsOuter)
+        headerTitle = findViewById(R.id.settingsHeaderTitle)
+        btnBack = findViewById(R.id.btnBack)
+        tabBar = findViewById(R.id.settingsTabBar)
+        dividerTop = findViewById(R.id.dividerTop)
+        scrollView = findViewById(R.id.settingsScroll)
+        contentContainer = findViewById(R.id.settingsContent)
 
-        btnTheme.setOnClickListener { showThemePicker() }
-
-        btnToggleIcons.setOnClickListener {
-            prefs.setShowIcons(!prefs.showIcons())
-            updateIconsToggleLabel()
+        if (savedInstanceState != null) {
+            activeTab = Tab.entries.getOrElse(savedInstanceState.getInt(STATE_TAB, 0)) { Tab.APPEARANCE }
         }
 
-        btnToggleLockScreen.setOnClickListener {
-            val enable = !prefs.isLockScreenEnabled()
-            prefs.setLockScreenEnabled(enable)
-            LockScreenService.sync(this)
-            updateLockScreenToggleLabel()
-            if (enable) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasPostNotificationsPermission()) {
-                    ActivityCompat.requestPermissions(
-                        this,
-                        arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                        REQ_POST_NOTIF
-                    )
-                }
-                if (!Settings.canDrawOverlays(this)) {
-                    Toast.makeText(
-                        this,
-                        "Для запуска поверх экрана на Android 10+ разрешите «Поверх других окон»",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            }
-        }
+        btnBack.setOnClickListener { finish() }
+        ThemeManager.attachPressScale(btnBack)
 
-        btnLockType.setOnClickListener { showLockTypePicker() }
-
-        findViewById<TextView>(R.id.btnPreviewLockScreen).setOnClickListener {
-            startActivity(Intent(this, LockScreenActivity::class.java))
-        }
-
-        val scroll = findViewById<ScrollView>(R.id.settingsScroll)
-        val root = findViewById<LinearLayout>(R.id.settingsRoot)
-        val widthDp = resources.configuration.screenWidthDp
-        if (widthDp >= 600) {
-            val dp = resources.displayMetrics.density
-            val hPad = (((widthDp - 560) / 2).coerceAtLeast(24) * dp).toInt()
-            root.setPadding(hPad, (18 * dp).toInt(), hPad, (32 * dp).toInt())
-        }
-        ViewCompat.setOnApplyWindowInsetsListener(scroll) { v, insets ->
+        applyOuterPadding(0, 0, 0, 0)
+        ViewCompat.setOnApplyWindowInsetsListener(outerLayout) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            applyOuterPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
+        ViewCompat.requestApplyInsets(outerLayout)
 
-        findViewById<TextView>(R.id.btnBack).setOnClickListener { finish() }
+        applyThemeAndRender()
+    }
 
-        findViewById<TextView>(R.id.btnDefaultHome).setOnClickListener {
-            try {
-                startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
-            } catch (_: Exception) {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
-            }
-        }
-
-        btnNotifPerm.setOnClickListener {
-            try {
-                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-            } catch (_: Exception) {
-            }
-        }
-
-        btnCalPerm.setOnClickListener {
-            if (CalendarProvider(this).hasPermission()) return@setOnClickListener
-            ActivityCompat.requestPermissions(
-                this,
-                arrayOf(Manifest.permission.READ_CALENDAR),
-                REQ_CALENDAR
-            )
-        }
-
-        btnOverlayPerm.setOnClickListener {
-            try {
-                startActivity(
-                    Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:$packageName")
-                    )
-                )
-            } catch (_: Exception) {
-            }
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            btnPostNotifPerm.visibility = View.VISIBLE
-            btnPostNotifPerm.setOnClickListener {
-                if (!hasPostNotificationsPermission()) {
-                    ActivityCompat.requestPermissions(
-                        this,
-                        arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                        REQ_POST_NOTIF
-                    )
-                }
-            }
-        }
-
-        btnCheckUpdate.setOnClickListener { checkAllSuiteUpdates() }
-        ThemeManager.attachPressScale(btnCheckUpdate)
-
-        applyThemeToScreen()
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(STATE_TAB, activeTab.ordinal)
     }
 
     override fun onResume() {
         super.onResume()
-        updatePermissionLabels()
-        renderSuiteApps()
+        renderActiveTab()
         val pending = pendingInstallApk
         if (pending != null && pending.exists() && packageManager.canRequestPackageInstalls()) {
             pendingInstallApk = null
@@ -214,100 +133,668 @@ class SettingsActivity : AppCompatActivity() {
         if ((requestCode == REQ_CALENDAR || requestCode == REQ_POST_NOTIF) &&
             grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
         ) {
-            updatePermissionLabels()
+            renderActiveTab()
         }
     }
 
-    private fun hasPostNotificationsPermission(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
-        return ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.POST_NOTIFICATIONS
-        ) == PackageManager.PERMISSION_GRANTED
+    private fun applyOuterPadding(barsLeft: Int, barsTop: Int, barsRight: Int, barsBottom: Int) {
+        val widthDp = resources.configuration.screenWidthDp
+        val hPadDp = when {
+            widthDp >= 600 -> ((widthDp - 560) / 2).coerceAtLeast(24)
+            widthDp <= 340 -> 12
+            else -> 14
+        }
+        outerLayout.setPadding(
+            barsLeft + dp(hPadDp),
+            barsTop + dp(12),
+            barsRight + dp(hPadDp),
+            barsBottom + dp(10)
+        )
     }
 
-    private fun applyThemeToScreen() {
+    private fun applyThemeAndRender() {
         theme = ThemeManager.palette(prefs.getThemeId())
         ThemeManager.applySystemBars(this, theme)
-        val density = resources.displayMetrics.density
+        outerLayout.setBackgroundColor(theme.bg)
+        scrollView.setBackgroundColor(theme.bg)
+        headerTitle.setTextColor(theme.textSecondary)
+        dividerTop.setBackgroundColor(theme.border)
+        btnBack.background = ThemeManager.chipDrawable(theme, resources.displayMetrics.density)
+        btnBack.setTextColor(theme.textPrimary)
 
-        findViewById<ScrollView>(R.id.settingsScroll).setBackgroundColor(theme.bg)
-        findViewById<LinearLayout>(R.id.settingsRoot).setBackgroundColor(theme.bg)
-
-        findViewById<TextView>(R.id.settingsHeaderTitle).setTextColor(theme.textSecondary)
-        findViewById<TextView>(R.id.labelBlocksSection).setTextColor(theme.textSecondary)
-        findViewById<TextView>(R.id.labelSystemSection).setTextColor(theme.textSecondary)
-        findViewById<TextView>(R.id.labelUpdatesSection).setTextColor(theme.textSecondary)
-        findViewById<View>(R.id.dividerTop).setBackgroundColor(theme.border)
-        findViewById<View>(R.id.dividerBottom).setBackgroundColor(theme.border)
-        findViewById<View>(R.id.dividerUpdates).setBackgroundColor(theme.border)
-        txtUpdateStatus.setTextColor(theme.textMuted)
-
-        val chipButtons = listOf(
-            findViewById<TextView>(R.id.btnBack),
-            btnTheme,
-            btnToggleIcons,
-            btnToggleLockScreen,
-            btnLockType,
-            findViewById<TextView>(R.id.btnPreviewLockScreen),
-            findViewById<TextView>(R.id.btnDefaultHome),
-            btnNotifPerm,
-            btnCalPerm,
-            btnOverlayPerm,
-            btnPostNotifPerm,
-            btnCheckUpdate
-        )
-        chipButtons.forEach { btn ->
-            btn.background = ThemeManager.chipDrawable(theme, density)
-            btn.setTextColor(theme.textPrimary)
-        }
-        findViewById<TextView>(R.id.btnPreviewLockScreen).setTextColor(theme.textSecondary)
-
-        if (!checkingAll) {
-            btnCheckUpdate.text = "[ПРОВЕРИТЬ ВСЕ]"
-        }
-
-        btnTheme.text = "[→] Тема оформления: ${theme.id.label}"
-        updateIconsToggleLabel()
-        updateLockScreenToggleLabel()
-        updateLockTypeLabel()
-        updatePermissionLabels()
-        renderBlocks()
-        renderSuiteApps()
+        renderTabBar()
+        renderActiveTab()
     }
 
-    private fun showThemePicker() {
-        val themes = ThemeId.entries
-        val labels = themes.map { it.label }.toTypedArray()
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Тема оформления")
-            .setItems(labels) { _, which ->
-                prefs.setThemeId(themes[which])
-                applyThemeToScreen()
+    private fun renderTabBar() {
+        tabBar.removeAllViews()
+        val density = resources.displayMetrics.density
+        val compact = resources.configuration.screenWidthDp <= 340
+
+        Tab.entries.forEachIndexed { idx, tab ->
+            val selected = tab == activeTab
+            val btn = TextView(this).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = if (compact) 10.5f else 11.5f
+                text = if (selected) "[${tab.label}]" else tab.label
+                maxLines = 1
+                gravity = Gravity.CENTER
+                minHeight = dp(44)
+                background = ThemeManager.chipDrawable(theme, density)
+                setTextColor(if (selected) theme.accent else theme.textSecondary)
+                layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                    if (idx < Tab.entries.lastIndex) marginEnd = dp(4)
+                }
+                ThemeManager.attachPressScale(this)
+                setOnClickListener {
+                    if (activeTab != tab) {
+                        activeTab = tab
+                        scrollView.scrollTo(0, 0)
+                        renderTabBar()
+                        renderActiveTab()
+                    }
+                }
             }
+            tabBar.addView(btn)
+        }
+    }
+
+    private fun renderActiveTab() {
+        contentContainer.removeAllViews()
+        when (activeTab) {
+            Tab.APPEARANCE -> renderAppearanceTab()
+            Tab.SCREEN -> renderScreenTab()
+            Tab.SECURITY -> renderSecurityTab()
+            Tab.SYSTEM -> renderSystemTab()
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // TAB 1: ВИД (Themes with 2-color preview dots + Icons)
+    // -------------------------------------------------------------------------
+    private fun renderAppearanceTab() {
+        contentContainer.addView(makeSectionLabel("ТЕМА ОФОРМЛЕНИЯ"))
+        val density = resources.displayMetrics.density
+        val currentId = prefs.getThemeId()
+
+        ThemeId.entries.forEach { id ->
+            val pal = ThemeManager.palette(id)
+            val selected = id == currentId
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(48)
+                background = ThemeManager.chipDrawable(theme, density)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = dp(6)
+                }
+                ThemeManager.attachPressScale(this)
+                setOnClickListener {
+                    prefs.setThemeId(id)
+                    applyThemeAndRender()
+                }
+            }
+
+            // 2-color palette preview dots (bg + accent)
+            row.addView(makeColorDot(pal.bg, pal.border))
+            row.addView(makeColorDot(pal.accent, pal.border, marginEndDp = 10))
+
+            val label = TextView(this).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 13f
+                text = id.label
+                setTextColor(if (selected) theme.accent else theme.textPrimary)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val mark = TextView(this).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 12f
+                text = if (selected) "[●]" else "[ ]"
+                setTextColor(if (selected) theme.accent else theme.textMuted)
+            }
+            row.addView(label)
+            row.addView(mark)
+            contentContainer.addView(row)
+        }
+
+        contentContainer.addView(makeSectionLabel("ИНТЕРФЕЙС", topPadDp = 14))
+        val showIcons = prefs.showIcons()
+        contentContainer.addView(
+            makeChipAction(
+                text = if (showIcons) "[ON]  Ярлыки приложений" else "[OFF] Ярлыки приложений",
+                textColor = if (showIcons) theme.accent else theme.textMuted
+            ) {
+                prefs.setShowIcons(!showIcons)
+                renderActiveTab()
+            }
+        )
+    }
+
+    private fun makeColorDot(fillColor: Int, strokeColor: Int, marginEndDp: Int = 5): View {
+        val size = dp(13)
+        return View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(fillColor)
+                setStroke(dp(1).coerceAtLeast(1), strokeColor)
+            }
+            layoutParams = LinearLayout.LayoutParams(size, size).apply {
+                marginEnd = dp(marginEndDp)
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // TAB 2: ЭКРАН (Short single-line block names, ON/OFF chip, 44dp ▲/▼)
+    // -------------------------------------------------------------------------
+    private fun renderScreenTab() {
+        contentContainer.addView(makeSectionLabel("БЛОКИ И ПОРЯДОК"))
+        val order = prefs.getBlockOrder().toMutableList()
+        val density = resources.displayMetrics.density
+
+        order.forEachIndexed { index, block ->
+            val enabled = prefs.isBlockEnabled(block)
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = ThemeManager.chipDrawable(theme, density)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = dp(6)
+                }
+                setPadding(dp(8), dp(4), dp(4), dp(4))
+            }
+
+            val toggleChip = TextView(this).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 11f
+                text = if (enabled) "ON" else "OFF"
+                gravity = Gravity.CENTER
+                minWidth = dp(40)
+                minHeight = dp(44)
+                setTextColor(if (enabled) theme.accent else theme.textMuted)
+                background = ThemeManager.rowRippleDrawable(theme)
+                setOnClickListener {
+                    prefs.setBlockEnabled(block, !enabled)
+                    renderActiveTab()
+                }
+            }
+
+            val labelTv = TextView(this).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 12.5f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                text = block.shortLabel
+                setTextColor(if (enabled) theme.textPrimary else theme.textMuted)
+                setPadding(dp(6), 0, dp(4), 0)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    prefs.setBlockEnabled(block, !enabled)
+                    renderActiveTab()
+                }
+            }
+
+            val vDiv = View(this).apply {
+                setBackgroundColor(theme.border)
+                layoutParams = LinearLayout.LayoutParams(dp(1).coerceAtLeast(1), dp(24)).apply {
+                    marginStart = dp(4)
+                    marginEnd = dp(2)
+                }
+            }
+
+            val canUp = index > 0
+            val btnUp = makeOrderArrow("▲", "Вверх: ${block.shortLabel}", canUp) {
+                val tmp = order[index - 1]
+                order[index - 1] = order[index]
+                order[index] = tmp
+                prefs.setBlockOrder(order)
+                renderActiveTab()
+            }
+
+            val canDown = index < order.lastIndex
+            val btnDown = makeOrderArrow("▼", "Вниз: ${block.shortLabel}", canDown) {
+                val tmp = order[index + 1]
+                order[index + 1] = order[index]
+                order[index] = tmp
+                prefs.setBlockOrder(order)
+                renderActiveTab()
+            }
+
+            row.addView(toggleChip)
+            row.addView(labelTv)
+            row.addView(vDiv)
+            row.addView(btnUp)
+            row.addView(btnDown)
+            contentContainer.addView(row)
+        }
+    }
+
+    private fun makeOrderArrow(symbol: String, desc: String, enabled: Boolean, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 13f
+            text = symbol
+            contentDescription = desc
+            gravity = Gravity.CENTER
+            minWidth = dp(44)
+            minHeight = dp(44)
+            isEnabled = enabled
+            isClickable = enabled
+            if (enabled) background = ThemeManager.rowRippleDrawable(theme)
+            setTextColor(if (enabled) theme.textSecondary else theme.border)
+            if (enabled) setOnClickListener { onClick() }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // TAB 3: ЗАЩИТА (Lock screen + live ●/○ permissions)
+    // -------------------------------------------------------------------------
+    private fun renderSecurityTab() {
+        contentContainer.addView(makeSectionLabel("ЭКРАН БЛОКИРОВКИ"))
+
+        val lockEnabled = prefs.isLockScreenEnabled()
+        contentContainer.addView(
+            makeChipAction(
+                text = if (lockEnabled) "[ON]  Экран блокировки NEITL" else "[OFF] Экран блокировки NEITL",
+                textColor = if (lockEnabled) theme.accent else theme.textMuted
+            ) {
+                val next = !lockEnabled
+                prefs.setLockScreenEnabled(next)
+                LockScreenService.sync(this)
+                if (next) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasPostNotificationsPermission()) {
+                        ActivityCompat.requestPermissions(
+                            this,
+                            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                            REQ_POST_NOTIF
+                        )
+                    }
+                    if (!Settings.canDrawOverlays(this)) {
+                        Toast.makeText(
+                            this,
+                            "Для запуска на Android 10+ разрешите «Поверх других окон»",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+                renderActiveTab()
+            }
+        )
+
+        contentContainer.addView(
+            makeChipAction("[→] Тип блокировки: ${prefs.getLockType().label}", theme.textPrimary) {
+                showLockTypePicker()
+            }
+        )
+
+        contentContainer.addView(
+            makeChipAction("[→] Открыть превью блокировки", theme.textSecondary) {
+                startActivity(Intent(this, LockScreenActivity::class.java))
+            }
+        )
+
+        contentContainer.addView(makeSectionLabel("РАЗРЕШЕНИЯ", topPadDp = 14))
+
+        val notifOk = NeitlNotificationService.isPermissionGranted(this)
+        contentContainer.addView(
+            makePermRow("Уведомления и медиа", notifOk) {
+                try {
+                    startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                } catch (_: Exception) {
+                }
+            }
+        )
+
+        val calOk = CalendarProvider(this).hasReadPermission()
+        contentContainer.addView(
+            makePermRow("Календарь", calOk) {
+                if (!calOk) {
+                    ActivityCompat.requestPermissions(
+                        this,
+                        arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR),
+                        REQ_CALENDAR
+                    )
+                }
+            }
+        )
+
+        val overlayOk = Settings.canDrawOverlays(this)
+        contentContainer.addView(
+            makePermRow("Поверх других окон", overlayOk) {
+                try {
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                } catch (_: Exception) {
+                }
+            }
+        )
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val postOk = hasPostNotificationsPermission()
+            contentContainer.addView(
+                makePermRow("Уведомления сервиса", postOk) {
+                    if (!postOk) {
+                        ActivityCompat.requestPermissions(
+                            this,
+                            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                            REQ_POST_NOTIF
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    private fun makePermRow(title: String, granted: Boolean, onClick: () -> Unit): View {
+        val glyph = if (granted) "●" else "○"
+        val status = if (granted) "ВКЛ" else "ВЫКЛ"
+        return makeChipAction(
+            text = "$glyph $title: $status",
+            textColor = if (granted) theme.accent else theme.textPrimary,
+            onClick = onClick
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // TAB 4: СИСТЕМА (NEITL Suite Updater + Default Roles + Version)
+    // -------------------------------------------------------------------------
+    private fun renderSystemTab() {
+        contentContainer.addView(makeSectionLabel("ОБНОВЛЕНИЯ NEITL"))
+
+        val checkText = if (checkingAll) "[...] Проверка..." else "[ПРОВЕРИТЬ ВСЕ]"
+        contentContainer.addView(
+            makeChipAction(checkText, if (checkingAll) theme.textSecondary else theme.textPrimary) {
+                checkAllSuiteUpdates()
+            }
+        )
+
+        val density = resources.displayMetrics.density
+        AppUpdater.SUITE_APPS.forEach { app ->
+            val installedVer = if (app.packageName == packageName) {
+                BuildConfig.VERSION_NAME
+            } else {
+                AppUpdater.getInstalledVersion(this, app.packageName)
+            }
+            val state = suiteStates[app.id] ?: SuiteAppStatus.NotChecked
+
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = ThemeManager.inputDrawable(theme, density)
+                setPadding(dp(11), dp(9), dp(10), dp(9))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = dp(6)
+                }
+            }
+
+            val topRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val nameTv = TextView(this).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 13f
+                text = app.displayName
+                setTextColor(theme.textPrimary)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val verTv = TextView(this).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 11.5f
+                text = if (installedVer != null) "v$installedVer" else "не установлено"
+                setTextColor(if (installedVer != null) theme.textSecondary else theme.textMuted)
+            }
+            topRow.addView(nameTv)
+            topRow.addView(verTv)
+            card.addView(topRow)
+
+            val bottomRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, 0)
+            }
+
+            val (statusText, statusColor, actionLabel, actionRelease) = when (state) {
+                is SuiteAppStatus.NotChecked -> Quad("не проверено", theme.textMuted, null, null)
+                is SuiteAppStatus.Checking -> Quad("проверка...", theme.textSecondary, null, null)
+                is SuiteAppStatus.NotInstalled -> Quad(
+                    "доступна ${state.release.tagName}",
+                    theme.accent,
+                    "[УСТАНОВИТЬ]",
+                    state.release
+                )
+                is SuiteAppStatus.UpdateAvailable -> Quad(
+                    "обновление ${state.release.tagName}",
+                    theme.accent,
+                    "[ОБНОВИТЬ]",
+                    state.release
+                )
+                is SuiteAppStatus.UpToDate -> {
+                    val v = state.latestVersion?.let { "v$it" } ?: "v${state.installedVersion}"
+                    Quad("актуальная ($v)", theme.accent, null, null)
+                }
+                is SuiteAppStatus.NoReleaseYet -> Quad("релизов пока нет", theme.textMuted, null, null)
+                is SuiteAppStatus.Downloading -> Quad(
+                    if (state.percent >= 0) "загрузка: ${state.percent}%" else "загрузка...",
+                    theme.accent,
+                    null,
+                    null
+                )
+                is SuiteAppStatus.Error -> Quad("ошибка: ${state.message}", theme.danger, null, null)
+            }
+
+            val statusTv = TextView(this).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 11.5f
+                text = statusText
+                setTextColor(statusColor)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            bottomRow.addView(statusTv)
+
+            if (actionLabel != null && actionRelease != null && downloadingAppId == null) {
+                val actionBtn = TextView(this).apply {
+                    typeface = Typeface.MONOSPACE
+                    textSize = 11.5f
+                    text = actionLabel
+                    gravity = Gravity.CENTER
+                    minHeight = dp(44)
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    background = ThemeManager.chipDrawable(theme, density)
+                    setTextColor(theme.accent)
+                    ThemeManager.attachPressScale(this)
+                    setOnClickListener { showSuiteInstallDialog(app, installedVer, actionRelease) }
+                }
+                bottomRow.addView(actionBtn)
+            }
+
+            card.addView(bottomRow)
+            contentContainer.addView(card)
+        }
+
+        if (!updateBannerText.isNullOrEmpty()) {
+            val banner = TextView(this).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 11.5f
+                text = updateBannerText
+                setTextColor(if (updateBannerColor != 0) updateBannerColor else theme.textMuted)
+                setPadding(0, dp(4), 0, dp(4))
+            }
+            contentContainer.addView(banner)
+        }
+
+        contentContainer.addView(makeSectionLabel("ПРИЛОЖЕНИЯ ПО УМОЛЧАНИЮ", topPadDp = 14))
+        contentContainer.addView(
+            makeChipAction("[→] Лаунчер по умолчанию", theme.textPrimary) {
+                try {
+                    startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+                } catch (_: Exception) {
+                    startActivity(Intent(Settings.ACTION_SETTINGS))
+                }
+            }
+        )
+        contentContainer.addView(
+            makeChipAction("[→] Телефон и SMS по умолчанию", theme.textPrimary) {
+                try {
+                    startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+                } catch (_: Exception) {
+                    startActivity(Intent(Settings.ACTION_SETTINGS))
+                }
+            }
+        )
+
+        val versionFooter = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 11f
+            text = "NEITL Launcher v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})"
+            setTextColor(theme.textMuted)
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        contentContainer.addView(versionFooter)
+    }
+
+    private data class Quad(
+        val text: String,
+        val color: Int,
+        val actionLabel: String?,
+        val release: ReleaseInfo?
+    )
+
+    private fun checkAllSuiteUpdates() {
+        if (checkingAll || downloadingAppId != null || bgExecutor.isShutdown) return
+        checkingAll = true
+        updateBannerText = null
+        AppUpdater.SUITE_APPS.forEach { suiteStates[it.id] = SuiteAppStatus.Checking }
+        renderActiveTab()
+
+        val uaVersion = BuildConfig.VERSION_NAME
+        val installedById = AppUpdater.SUITE_APPS.associate { app ->
+            val v = if (app.packageName == packageName) uaVersion
+            else AppUpdater.getInstalledVersion(this, app.packageName)
+            app.id to v
+        }
+
+        bgExecutor.execute {
+            AppUpdater.SUITE_APPS.forEach { app ->
+                val st = AppUpdater.checkSuiteApp(app, installedById[app.id], uaVersion)
+                mainHandler.post {
+                    if (isFinishing || isDestroyed) return@post
+                    suiteStates[app.id] = st
+                    if (activeTab == Tab.SYSTEM) renderActiveTab()
+                }
+            }
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                checkingAll = false
+                if (activeTab == Tab.SYSTEM) renderActiveTab()
+            }
+        }
+    }
+
+    private fun showSuiteInstallDialog(app: SuiteApp, installedVer: String?, release: ReleaseInfo) {
+        val sizeMb = if (release.sizeBytes > 0L) {
+            String.format(Locale.US, "%.2f МБ", release.sizeBytes / (1024.0 * 1024.0))
+        } else {
+            ""
+        }
+        val notesBody = release.notes.ifBlank { "Нет описания изменений." }
+        val message = buildString {
+            append("Приложение: ${app.displayName}\n")
+            append("Установлено: ${if (installedVer != null) "v$installedVer" else "не установлено"}\n")
+            append("Релиз: ${release.tagName}")
+            if (sizeMb.isNotEmpty()) append(" ($sizeMb)")
+            append("\n\n")
+            append(notesBody)
+        }
+
+        val scroll = ScrollView(this).apply {
+            setPadding(dp(20), dp(10), dp(20), dp(6))
+        }
+        val tv = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 12f
+            text = message
+            setTextColor(theme.textPrimary)
+        }
+        scroll.addView(tv)
+
+        val actionWord = if (installedVer == null) "Установить" else "Обновить"
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("${app.displayName} ${release.tagName}")
+            .setView(scroll)
+            .setPositiveButton(actionWord) { _, _ ->
+                downloadAndInstallSuiteApp(app, release)
+            }
+            .setNegativeButton("Позже", null)
             .show()
     }
 
-    private fun updateIconsToggleLabel() {
-        val show = prefs.showIcons()
-        btnToggleIcons.text = if (show) "[x] Показывать ярлыки приложений" else "[ ] Показывать ярлыки приложений"
-        btnToggleIcons.setTextColor(if (show) theme.textPrimary else theme.textMuted)
-    }
+    private fun downloadAndInstallSuiteApp(app: SuiteApp, release: ReleaseInfo) {
+        if (downloadingAppId != null || bgExecutor.isShutdown) return
+        downloadingAppId = app.id
+        suiteStates[app.id] = SuiteAppStatus.Downloading(0)
+        updateBannerText = "Загрузка ${release.apkName}..."
+        updateBannerColor = theme.textSecondary
+        renderActiveTab()
 
-    private fun updateLockScreenToggleLabel() {
-        val enabled = prefs.isLockScreenEnabled()
-        btnToggleLockScreen.text = if (enabled) {
-            "[x] Минималистичный экран блокировки"
-        } else {
-            "[ ] Минималистичный экран блокировки"
+        val uaVersion = BuildConfig.VERSION_NAME
+        bgExecutor.execute {
+            try {
+                val apkFile = AppUpdater.downloadApk(
+                    context = applicationContext,
+                    release = release,
+                    currentVersion = uaVersion,
+                    appPrefix = app.id,
+                    expectedPackageName = app.packageName
+                ) { pct ->
+                    mainHandler.post {
+                        if (isFinishing || isDestroyed) return@post
+                        suiteStates[app.id] = SuiteAppStatus.Downloading(pct)
+                        if (activeTab == Tab.SYSTEM) renderActiveTab()
+                    }
+                }
+                mainHandler.post {
+                    if (isFinishing || isDestroyed) return@post
+                    downloadingAppId = null
+                    val installedVer = if (app.packageName == packageName) uaVersion
+                    else AppUpdater.getInstalledVersion(this, app.packageName)
+                    suiteStates[app.id] = AppUpdater.resolveSuiteStatus(installedVer, release)
+
+                    val started = AppUpdater.installApk(this, apkFile)
+                    if (started) {
+                        updateBannerText = "Запущен установщик ${app.displayName} ${release.tagName}"
+                        updateBannerColor = theme.accent
+                    } else {
+                        pendingInstallApk = apkFile
+                        updateBannerText = "Разрешите установку из этого источника — установка продолжится автоматически"
+                        updateBannerColor = theme.warn
+                    }
+                    if (activeTab == Tab.SYSTEM) renderActiveTab()
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    if (isFinishing || isDestroyed) return@post
+                    downloadingAppId = null
+                    suiteStates[app.id] = SuiteAppStatus.Error(e.message ?: "ошибка загрузки")
+                    updateBannerText = "Ошибка загрузки ${app.displayName}: ${e.message ?: "неизвестная ошибка"}"
+                    updateBannerColor = theme.danger
+                    if (activeTab == Tab.SYSTEM) renderActiveTab()
+                }
+            }
         }
-        btnToggleLockScreen.setTextColor(if (enabled) theme.accent else theme.textMuted)
     }
 
-    private fun updateLockTypeLabel() {
-        btnLockType.text = "[→] Тип блокировки: ${prefs.getLockType().label}"
-    }
-
+    // -------------------------------------------------------------------------
+    // LOCK SECRET DIALOGS
+    // -------------------------------------------------------------------------
     private fun showLockTypePicker() {
         val types = LockType.entries
         val labels = types.map { it.label }.toTypedArray()
@@ -317,7 +804,7 @@ class SettingsActivity : AppCompatActivity() {
                 when (types[which]) {
                     LockType.SWIPE -> {
                         prefs.setLockType(LockType.SWIPE)
-                        updateLockTypeLabel()
+                        renderActiveTab()
                     }
                     LockType.PIN -> showTextSecretSetupDialog(LockType.PIN)
                     LockType.PASSWORD -> showTextSecretSetupDialog(LockType.PASSWORD)
@@ -334,7 +821,7 @@ class SettingsActivity : AppCompatActivity() {
             prefs.setLockType(type)
             mainHandler.post {
                 if (isFinishing || isDestroyed) return@post
-                updateLockTypeLabel()
+                renderActiveTab()
                 Toast.makeText(this, "${type.label} сохранён", Toast.LENGTH_SHORT).show()
                 onSaved()
             }
@@ -343,10 +830,9 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun showTextSecretSetupDialog(type: LockType) {
         val isPin = type == LockType.PIN
-        val dp = resources.displayMetrics.density
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((20 * dp).toInt(), (12 * dp).toInt(), (20 * dp).toInt(), (4 * dp).toInt())
+            setPadding(dp(20), dp(12), dp(20), dp(4))
         }
         val inputType = if (isPin) {
             InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
@@ -387,24 +873,20 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun showPatternSetupDialog() {
-        val dp = resources.displayMetrics.density
         var firstPattern: String? = null
-
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding((16 * dp).toInt(), (12 * dp).toInt(), (16 * dp).toInt(), (12 * dp).toInt())
+            setPadding(dp(16), dp(12), dp(16), dp(12))
         }
         val status = TextView(this).apply {
             typeface = Typeface.MONOSPACE
             textSize = 12f
             text = "Нарисуйте ключ (минимум 4 точки)"
             setTextColor(theme.textSecondary)
-            setPadding(0, 0, 0, (10 * dp).toInt())
+            setPadding(0, 0, 0, dp(10))
         }
-        val patternView = PatternLockView(this).apply {
-            applyTheme(theme)
-        }
+        val patternView = PatternLockView(this).apply { applyTheme(theme) }
         box.addView(status)
         box.addView(patternView)
 
@@ -428,9 +910,7 @@ class SettingsActivity : AppCompatActivity() {
             } else if (firstPattern == seq) {
                 status.text = "Сохранение..."
                 status.setTextColor(theme.textSecondary)
-                saveSecretAsync(LockType.PATTERN, seq) {
-                    dialog.dismiss()
-                }
+                saveSecretAsync(LockType.PATTERN, seq) { dialog.dismiss() }
             } else {
                 firstPattern = null
                 status.text = "Не совпало — нарисуйте заново"
@@ -438,392 +918,57 @@ class SettingsActivity : AppCompatActivity() {
                 patternView.showError()
             }
         }
-
         dialog.show()
     }
 
-    private fun updatePermissionLabels() {
-        val notifOk = NeitlNotificationService.isPermissionGranted(this)
-        btnNotifPerm.text = "[→] Уведомления и медиа: ${if (notifOk) "ВКЛ" else "ВЫКЛ"}"
-        btnNotifPerm.setTextColor(if (notifOk) theme.accent else theme.textPrimary)
-
-        val calOk = CalendarProvider(this).hasPermission()
-        btnCalPerm.text = "[→] Календарь: ${if (calOk) "ВКЛ" else "ВЫКЛ"}"
-        btnCalPerm.setTextColor(if (calOk) theme.accent else theme.textPrimary)
-
-        val overlayOk = Settings.canDrawOverlays(this)
-        btnOverlayPerm.text = "[→] Поверх других окон: ${if (overlayOk) "ВКЛ" else "ВЫКЛ"}"
-        btnOverlayPerm.setTextColor(if (overlayOk) theme.accent else theme.textPrimary)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val postOk = hasPostNotificationsPermission()
-            btnPostNotifPerm.text = "[→] Показ уведомлений сервиса: ${if (postOk) "ВКЛ" else "ВЫКЛ"}"
-            btnPostNotifPerm.setTextColor(if (postOk) theme.accent else theme.textPrimary)
-        }
+    // -------------------------------------------------------------------------
+    // HELPERS
+    // -------------------------------------------------------------------------
+    private fun hasPostNotificationsPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun renderBlocks() {
-        blocksContainer.removeAllViews()
-        val order = prefs.getBlockOrder().toMutableList()
-        val dp = resources.displayMetrics.density
-
-        order.forEachIndexed { index, block ->
-            val enabled = prefs.isBlockEnabled(block)
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = ThemeManager.chipDrawable(theme, dp)
-                val lp = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-                lp.bottomMargin = (6 * dp).toInt()
-                layoutParams = lp
-                setPadding((10 * dp).toInt(), (9 * dp).toInt(), (8 * dp).toInt(), (9 * dp).toInt())
-            }
-
-            val toggleRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = (44 * dp).toInt()
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                setOnClickListener {
-                    prefs.setBlockEnabled(block, !enabled)
-                    renderBlocks()
-                }
-            }
-
-            val checkCol = TextView(this).apply {
-                typeface = Typeface.MONOSPACE
-                textSize = 13f
-                text = if (enabled) "[x]" else "[ ]"
-                setTextColor(if (enabled) theme.accent else theme.textMuted)
-                layoutParams = LinearLayout.LayoutParams((34 * dp).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
-            }
-
-            val labelCol = TextView(this).apply {
-                typeface = Typeface.MONOSPACE
-                textSize = 13f
-                text = block.label
-                setTextColor(if (enabled) theme.textPrimary else theme.textMuted)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-
-            toggleRow.addView(checkCol)
-            toggleRow.addView(labelCol)
-
-            val vDiv = View(this).apply {
-                setBackgroundColor(theme.border)
-                layoutParams = LinearLayout.LayoutParams((1 * dp).toInt().coerceAtLeast(1), (24 * dp).toInt()).apply {
-                    marginStart = (8 * dp).toInt()
-                    marginEnd = (4 * dp).toInt()
-                }
-            }
-
-            val canUp = index > 0
-            val btnUp = TextView(this).apply {
-                typeface = Typeface.MONOSPACE
-                textSize = 13f
-                text = "▲"
-                contentDescription = "Переместить ${block.label} вверх"
-                gravity = Gravity.CENTER
-                minWidth = (44 * dp).toInt()
-                minHeight = (44 * dp).toInt()
-                isEnabled = canUp
-                isClickable = canUp
-                if (canUp) background = ThemeManager.rowRippleDrawable(theme)
-                setTextColor(if (canUp) theme.textSecondary else theme.border)
-                if (canUp) {
-                    setOnClickListener {
-                        val tmp = order[index - 1]
-                        order[index - 1] = order[index]
-                        order[index] = tmp
-                        prefs.setBlockOrder(order)
-                        renderBlocks()
-                    }
-                }
-            }
-
-            val canDown = index < order.lastIndex
-            val btnDown = TextView(this).apply {
-                typeface = Typeface.MONOSPACE
-                textSize = 13f
-                text = "▼"
-                contentDescription = "Переместить ${block.label} вниз"
-                gravity = Gravity.CENTER
-                minWidth = (44 * dp).toInt()
-                minHeight = (44 * dp).toInt()
-                isEnabled = canDown
-                isClickable = canDown
-                if (canDown) background = ThemeManager.rowRippleDrawable(theme)
-                setTextColor(if (canDown) theme.textSecondary else theme.border)
-                if (canDown) {
-                    setOnClickListener {
-                        val tmp = order[index + 1]
-                        order[index + 1] = order[index]
-                        order[index] = tmp
-                        prefs.setBlockOrder(order)
-                        renderBlocks()
-                    }
-                }
-            }
-
-            row.addView(toggleRow)
-            row.addView(vDiv)
-            row.addView(btnUp)
-            row.addView(btnDown)
-            blocksContainer.addView(row)
-        }
-    }
-
-    private fun renderSuiteApps() {
-        suiteAppsContainer.removeAllViews()
-        val dp = resources.displayMetrics.density
-
-        AppUpdater.SUITE_APPS.forEach { app ->
-            val installedVer = if (app.packageName == packageName) {
-                BuildConfig.VERSION_NAME
-            } else {
-                AppUpdater.getInstalledVersion(this, app.packageName)
-            }
-            val state = suiteStates[app.id] ?: SuiteAppStatus.NotChecked
-
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = ThemeManager.inputDrawable(theme, dp)
-                setPadding((11 * dp).toInt(), (9 * dp).toInt(), (10 * dp).toInt(), (9 * dp).toInt())
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = (6 * dp).toInt()
-                }
-            }
-
-            val topRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            val nameTv = TextView(this).apply {
-                typeface = Typeface.MONOSPACE
-                textSize = 13f
-                text = app.displayName
-                setTextColor(theme.textPrimary)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            val verTv = TextView(this).apply {
-                typeface = Typeface.MONOSPACE
-                textSize = 11.5f
-                text = if (installedVer != null) "v$installedVer" else "не установлено"
-                setTextColor(if (installedVer != null) theme.textSecondary else theme.textMuted)
-            }
-            topRow.addView(nameTv)
-            topRow.addView(verTv)
-            card.addView(topRow)
-
-            val bottomRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, (4 * dp).toInt(), 0, 0)
-            }
-
-            val (statusText, statusColor, actionLabel, actionRelease) = when (state) {
-                is SuiteAppStatus.NotChecked -> Quad("нажмите [ПРОВЕРИТЬ ВСЕ]", theme.textMuted, null, null)
-                is SuiteAppStatus.Checking -> Quad("проверка...", theme.textSecondary, null, null)
-                is SuiteAppStatus.NotInstalled -> Quad(
-                    "доступна ${state.release.tagName}",
-                    theme.accent,
-                    "[УСТАНОВИТЬ]",
-                    state.release
-                )
-                is SuiteAppStatus.UpdateAvailable -> Quad(
-                    "доступно обновление ${state.release.tagName}",
-                    theme.accent,
-                    "[ОБНОВИТЬ]",
-                    state.release
-                )
-                is SuiteAppStatus.UpToDate -> {
-                    val v = state.latestVersion?.let { "v$it" } ?: "v${state.installedVersion}"
-                    Quad("актуальная ($v)", theme.accent, null, null)
-                }
-                is SuiteAppStatus.NoReleaseYet -> Quad("релизов пока нет", theme.textMuted, null, null)
-                is SuiteAppStatus.Downloading -> Quad(
-                    if (state.percent >= 0) "загрузка: ${state.percent}%" else "загрузка...",
-                    theme.accent,
-                    null,
-                    null
-                )
-                is SuiteAppStatus.Error -> Quad("ошибка: ${state.message}", theme.danger, null, null)
-            }
-
-            val statusTv = TextView(this).apply {
-                typeface = Typeface.MONOSPACE
-                textSize = 11.5f
-                text = statusText
-                setTextColor(statusColor)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            bottomRow.addView(statusTv)
-
-            if (actionLabel != null && actionRelease != null && downloadingAppId == null) {
-                val actionBtn = TextView(this).apply {
-                    typeface = Typeface.MONOSPACE
-                    textSize = 11.5f
-                    text = actionLabel
-                    gravity = Gravity.CENTER
-                    minHeight = (44 * dp).toInt()
-                    setPadding((10 * dp).toInt(), (4 * dp).toInt(), (10 * dp).toInt(), (4 * dp).toInt())
-                    background = ThemeManager.chipDrawable(theme, dp)
-                    setTextColor(theme.accent)
-                    ThemeManager.attachPressScale(this)
-                    setOnClickListener { showSuiteInstallDialog(app, installedVer, actionRelease) }
-                }
-                bottomRow.addView(actionBtn)
-            }
-
-            card.addView(bottomRow)
-            suiteAppsContainer.addView(card)
-        }
-    }
-
-    private data class Quad(
-        val text: String,
-        val color: Int,
-        val actionLabel: String?,
-        val release: ReleaseInfo?
-    )
-
-    private fun checkAllSuiteUpdates() {
-        if (checkingAll || downloadingAppId != null || bgExecutor.isShutdown) return
-        checkingAll = true
-        btnCheckUpdate.text = "[...] Проверка всех приложений..."
-        btnCheckUpdate.setTextColor(theme.textSecondary)
-        txtUpdateStatus.visibility = View.GONE
-
-        AppUpdater.SUITE_APPS.forEach { suiteStates[it.id] = SuiteAppStatus.Checking }
-        renderSuiteApps()
-
-        val uaVersion = BuildConfig.VERSION_NAME
-        val installedById = AppUpdater.SUITE_APPS.associate { app ->
-            val v = if (app.packageName == packageName) uaVersion
-            else AppUpdater.getInstalledVersion(this, app.packageName)
-            app.id to v
-        }
-
-        bgExecutor.execute {
-            AppUpdater.SUITE_APPS.forEach { app ->
-                val st = AppUpdater.checkSuiteApp(app, installedById[app.id], uaVersion)
-                mainHandler.post {
-                    if (isFinishing || isDestroyed) return@post
-                    suiteStates[app.id] = st
-                    renderSuiteApps()
-                }
-            }
-            mainHandler.post {
-                if (isFinishing || isDestroyed) return@post
-                checkingAll = false
-                btnCheckUpdate.text = "[ПРОВЕРИТЬ ВСЕ]"
-                btnCheckUpdate.setTextColor(theme.textPrimary)
-            }
-        }
-    }
-
-    private fun showSuiteInstallDialog(app: SuiteApp, installedVer: String?, release: ReleaseInfo) {
-        val sizeMb = if (release.sizeBytes > 0L) {
-            String.format(java.util.Locale.US, "%.2f МБ", release.sizeBytes / (1024.0 * 1024.0))
-        } else {
-            ""
-        }
-        val notesBody = release.notes.ifBlank { "Нет описания изменений." }
-        val message = buildString {
-            append("Приложение: ${app.displayName}\n")
-            append("Установлено: ${if (installedVer != null) "v$installedVer" else "не установлено"}\n")
-            append("Релиз: ${release.tagName}")
-            if (sizeMb.isNotEmpty()) append(" ($sizeMb)")
-            append("\n\n")
-            append(notesBody)
-        }
-
-        val dp = resources.displayMetrics.density
-        val scroll = ScrollView(this).apply {
-            setPadding((20 * dp).toInt(), (10 * dp).toInt(), (20 * dp).toInt(), (6 * dp).toInt())
-        }
-        val tv = TextView(this).apply {
+    private fun makeSectionLabel(text: String, topPadDp: Int = 2): TextView {
+        return TextView(this).apply {
             typeface = Typeface.MONOSPACE
-            textSize = 12f
-            text = message
-            setTextColor(theme.textPrimary)
-        }
-        scroll.addView(tv)
-
-        val actionWord = if (installedVer == null) "Установить" else "Обновить"
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("${app.displayName} ${release.tagName}")
-            .setView(scroll)
-            .setPositiveButton(actionWord) { _, _ ->
-                downloadAndInstallSuiteApp(app, release)
-            }
-            .setNegativeButton("Позже", null)
-            .show()
-    }
-
-    private fun downloadAndInstallSuiteApp(app: SuiteApp, release: ReleaseInfo) {
-        if (downloadingAppId != null || bgExecutor.isShutdown) return
-        downloadingAppId = app.id
-        suiteStates[app.id] = SuiteAppStatus.Downloading(0)
-        renderSuiteApps()
-        txtUpdateStatus.text = "Загрузка ${release.apkName}..."
-        txtUpdateStatus.setTextColor(theme.textSecondary)
-        txtUpdateStatus.visibility = View.VISIBLE
-
-        val uaVersion = BuildConfig.VERSION_NAME
-        bgExecutor.execute {
-            try {
-                val apkFile = AppUpdater.downloadApk(
-                    context = applicationContext,
-                    release = release,
-                    currentVersion = uaVersion,
-                    appPrefix = app.id
-                ) { pct ->
-                    mainHandler.post {
-                        if (isFinishing || isDestroyed) return@post
-                        suiteStates[app.id] = SuiteAppStatus.Downloading(pct)
-                        renderSuiteApps()
-                    }
-                }
-                mainHandler.post {
-                    if (isFinishing || isDestroyed) return@post
-                    downloadingAppId = null
-                    val installedVer = if (app.packageName == packageName) uaVersion
-                    else AppUpdater.getInstalledVersion(this, app.packageName)
-                    suiteStates[app.id] = AppUpdater.resolveSuiteStatus(installedVer, release)
-                    renderSuiteApps()
-
-                    val started = AppUpdater.installApk(this, apkFile)
-                    if (started) {
-                        txtUpdateStatus.text = "Запущен установщик ${app.displayName} ${release.tagName}"
-                        txtUpdateStatus.setTextColor(theme.accent)
-                    } else {
-                        pendingInstallApk = apkFile
-                        txtUpdateStatus.text = "Разрешите установку из этого источника — установка продолжится автоматически"
-                        txtUpdateStatus.setTextColor(theme.warn)
-                    }
-                }
-            } catch (e: Exception) {
-                mainHandler.post {
-                    if (isFinishing || isDestroyed) return@post
-                    downloadingAppId = null
-                    suiteStates[app.id] = SuiteAppStatus.Error(e.message ?: "ошибка загрузки")
-                    renderSuiteApps()
-                    txtUpdateStatus.text = "Ошибка загрузки ${app.displayName}: ${e.message ?: "неизвестная ошибка"}"
-                    txtUpdateStatus.setTextColor(theme.danger)
-                }
-            }
+            textSize = 11f
+            letterSpacing = 0.08f
+            this.text = text
+            setTextColor(theme.textSecondary)
+            setPadding(0, dp(topPadDp), 0, dp(8))
         }
     }
+
+    private fun makeChipAction(text: String, textColor: Int, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 13f
+            this.text = text
+            gravity = Gravity.CENTER_VERTICAL
+            minHeight = dp(46)
+            background = ThemeManager.chipDrawable(theme, resources.displayMetrics.density)
+            setTextColor(textColor)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(6)
+            }
+            ThemeManager.attachPressScale(this)
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
         private const val REQ_CALENDAR = 101
         private const val REQ_POST_NOTIF = 105
+        private const val STATE_TAB = "settings_active_tab"
     }
 }

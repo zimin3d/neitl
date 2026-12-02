@@ -1,37 +1,32 @@
 package com.neitl.launcher.ui.blocks
 
-import android.Manifest
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Typeface
+import android.os.BatteryManager
 import android.os.Handler
 import android.provider.AlarmClock
-import android.provider.CalendarContract
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.core.app.ActivityCompat
 import com.neitl.launcher.R
+import com.neitl.launcher.data.AppRepository
 import com.neitl.launcher.data.BlockType
-import com.neitl.launcher.data.CalendarEventItem
 import com.neitl.launcher.data.MediaState
-import com.neitl.launcher.data.SystemSnapshot
-import com.neitl.launcher.provider.CalendarProvider
 import com.neitl.launcher.provider.MediaProvider
 import com.neitl.launcher.provider.SystemStatusProvider
 import com.neitl.launcher.ui.DialerActivity
 import com.neitl.launcher.ui.SettingsActivity
 import com.neitl.launcher.update.AppUpdater
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 
 class InfoBlocksController(
     private val ui: UiChrome,
-    private val calendarProvider: CalendarProvider,
     private val systemProvider: SystemStatusProvider,
     private val mediaProvider: MediaProvider,
     private val bgExecutor: ExecutorService,
@@ -39,10 +34,8 @@ class InfoBlocksController(
     private val ruLocale: Locale,
     private val timeFmt: SimpleDateFormat,
     private val dateFmt: SimpleDateFormat,
-    private val eventDayFmt: SimpleDateFormat,
     private val isTwoColumnProvider: () -> Boolean,
-    private val onOpenDrawer: () -> Unit,
-    private val calendarReqCode: Int
+    private val onOpenDrawer: () -> Unit
 ) {
     // Header refs
     private var clockView: TextView? = null
@@ -56,10 +49,7 @@ class InfoBlocksController(
     private var mediaPlayPauseBtn: TextView? = null
     private var latestMediaState: MediaState = MediaState()
 
-    // Calendar refs
-    private var calendarContainer: LinearLayout? = null
-
-    // System telemetry refs (updated in place — no view recreation per 5s tick)
+    // System telemetry refs (updated in place — no view recreation per tick)
     private var systemLine1: TextView? = null
     private var systemLine2: TextView? = null
 
@@ -71,7 +61,6 @@ class InfoBlocksController(
         mediaTitleView = null
         mediaArtistView = null
         mediaPlayPauseBtn = null
-        calendarContainer = null
         systemLine1 = null
         systemLine2 = null
     }
@@ -154,6 +143,7 @@ class InfoBlocksController(
             val phoneIntent = ctx.packageManager.getLaunchIntentForPackage(AppUpdater.PHONE_PACKAGE)
             if (phoneIntent != null) {
                 phoneIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                phoneIntent.putExtra(AppRepository.EXTRA_THEME, ui.theme.id.id)
                 try {
                     ctx.startActivity(phoneIntent)
                 } catch (_: Exception) {
@@ -181,30 +171,34 @@ class InfoBlocksController(
         return root
     }
 
-    fun updateClockAndBattery() {
+    fun updateClockAndBattery(batteryIntent: Intent? = null) {
         val now = Date()
         clockView?.text = timeFmt.format(now)
         dateView?.text = dateFmt.format(now).lowercase(ruLocale)
-        if (headerBatteryView == null || bgExecutor.isShutdown) return
-        try {
-            bgExecutor.execute {
-                val snap = systemProvider.readSnapshot()
-                mainHandler.post {
-                    if (ui.activity.isFinishing || ui.activity.isDestroyed) return@post
-                    applyBattery(snap)
-                }
-            }
-        } catch (_: Exception) {
-        }
+        if (headerBatteryView == null) return
+
+        val intent = if (batteryIntent?.action == Intent.ACTION_BATTERY_CHANGED) {
+            batteryIntent
+        } else {
+            ui.activity.applicationContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        } ?: return
+
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        val pct = if (level >= 0 && scale > 0) (level * 100) / scale else 0
+        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        applyBattery(pct, charging)
     }
 
-    private fun applyBattery(snap: SystemSnapshot) {
+    private fun applyBattery(percent: Int, isCharging: Boolean) {
         headerBatteryView?.apply {
-            text = if (snap.isCharging) "⚡${snap.batteryPercent}%" else "${snap.batteryPercent}%"
+            text = if (isCharging) "⚡${percent}%" else "${percent}%"
             setTextColor(
                 when {
-                    snap.isCharging -> ui.color(R.color.accent_green)
-                    snap.batteryPercent <= 15 -> ui.color(R.color.accent_red)
+                    isCharging -> ui.color(R.color.accent_green)
+                    percent <= 15 -> ui.color(R.color.accent_red)
                     else -> ui.color(R.color.text_secondary)
                 }
             )
@@ -289,107 +283,6 @@ class InfoBlocksController(
     }
 
     // -------------------------------------------------------------------------
-    // BLOCK 7: CALENDAR (off-main-thread query)
-    // -------------------------------------------------------------------------
-    fun buildCalendar(): View {
-        val ctx = ui.activity
-        val root = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, ui.dp(10), 0, ui.dp(10))
-        }
-
-        val (hdr, hdrTitle) = ui.makeSectionHeaderPair(ctx.getString(R.string.section_calendar), "→") {
-            try {
-                val intent = Intent(Intent.ACTION_VIEW, CalendarContract.CONTENT_URI.buildUpon().appendPath("time").build())
-                ctx.startActivity(intent)
-            } catch (_: Exception) {
-            }
-        }
-        root.addView(hdr)
-
-        calendarContainer = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        root.addView(calendarContainer)
-        ui.bindCollapsibleDraggableHeader(hdrTitle, root, calendarContainer!!, BlockType.CALENDAR) {
-            ctx.getString(R.string.section_calendar)
-        }
-        return root
-    }
-
-    fun updateCalendar() {
-        val container = calendarContainer ?: return
-        val ctx = ui.activity
-
-        if (!calendarProvider.hasPermission()) {
-            container.removeAllViews()
-            val prompt = TextView(ctx).apply {
-                typeface = Typeface.MONOSPACE
-                textSize = 12.5f
-                text = ctx.getString(R.string.grant_calendar)
-                setTextColor(ui.color(R.color.accent_amber))
-                setPadding(0, ui.dp(4), 0, ui.dp(4))
-                setOnClickListener {
-                    ActivityCompat.requestPermissions(
-                        ctx,
-                        arrayOf(Manifest.permission.READ_CALENDAR),
-                        calendarReqCode
-                    )
-                }
-            }
-            container.addView(prompt)
-            return
-        }
-
-        if (bgExecutor.isShutdown) return
-        try {
-            bgExecutor.execute {
-                val events = calendarProvider.getUpcomingEvents(daysAhead = 7, limit = 5)
-                mainHandler.post {
-                    if (ctx.isFinishing || ctx.isDestroyed) return@post
-                    renderCalendarEvents(events)
-                }
-            }
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun renderCalendarEvents(events: List<CalendarEventItem>) {
-        val container = calendarContainer ?: return
-        val ctx = ui.activity
-        container.removeAllViews()
-
-        if (events.isEmpty()) {
-            container.addView(ui.makeMutedLine(ctx.getString(R.string.no_events)))
-            return
-        }
-
-        val todayCal = Calendar.getInstance()
-        val tomorrowCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 1) }
-
-        events.forEach { ev ->
-            val evCal = Calendar.getInstance().apply { timeInMillis = ev.beginMillis }
-            val dayLabel = when {
-                isSameDay(evCal, todayCal) -> "сег"
-                isSameDay(evCal, tomorrowCal) -> "звт"
-                else -> eventDayFmt.format(Date(ev.beginMillis)).lowercase(ruLocale)
-            }
-            val whenText = if (ev.allDay) dayLabel else "$dayLabel ${timeFmt.format(Date(ev.beginMillis))}"
-
-            val line = TextView(ctx).apply {
-                typeface = Typeface.MONOSPACE
-                textSize = 12.5f
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                text = "$whenText · ${ev.title}"
-                setTextColor(ui.color(R.color.text_primary))
-                setPadding(0, ui.dp(4), 0, ui.dp(4))
-            }
-            container.addView(line)
-        }
-    }
-
-    // -------------------------------------------------------------------------
     // BLOCK 9: SYSTEM TELEMETRY (off-main-thread read, in-place TextView update)
     // -------------------------------------------------------------------------
     fun buildSystem(): View {
@@ -427,7 +320,7 @@ class InfoBlocksController(
     }
 
     fun updateSystem() {
-        if ((systemLine1 == null && headerBatteryView == null) || bgExecutor.isShutdown) return
+        if (systemLine1 == null || bgExecutor.isShutdown) return
         try {
             bgExecutor.execute {
                 val s = systemProvider.readSnapshot()
@@ -445,7 +338,7 @@ class InfoBlocksController(
                     if (ui.activity.isFinishing || ui.activity.isDestroyed) return@post
                     systemLine1?.text = l1
                     systemLine2?.text = l2
-                    applyBattery(s)
+                    applyBattery(s.batteryPercent, s.isCharging)
                 }
             }
         } catch (_: Exception) {
@@ -459,10 +352,5 @@ class InfoBlocksController(
             )
         } catch (_: Exception) {
         }
-    }
-
-    private fun isSameDay(a: Calendar, b: Calendar): Boolean {
-        return a.get(Calendar.YEAR) == b.get(Calendar.YEAR) &&
-            a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
     }
 }

@@ -68,6 +68,13 @@ object AppUpdater {
     private const val MAX_REDIRECTS = 5
     private const val UPDATES_DIR = "updates"
 
+    internal val ALLOWED_HOSTS: Set<String> = setOf(
+        "api.github.com",
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com"
+    )
+
     fun latestReleaseUrl(repo: String): String =
         "https://api.github.com/repos/${repo.trim()}/releases/latest"
 
@@ -161,10 +168,11 @@ object AppUpdater {
         release: ReleaseInfo,
         currentVersion: String,
         appPrefix: String = "launcher",
+        expectedPackageName: String? = null,
         onProgress: (Int) -> Unit
     ): File {
-        if (!isHttpsUrl(release.downloadUrl)) {
-            throw IOException("URL загрузки должен использовать HTTPS")
+        if (!isHttpsUrl(release.downloadUrl) || !isAllowedHost(release.downloadUrl)) {
+            throw IOException("Неразрешённый URL загрузки")
         }
 
         val updatesDir = File(context.cacheDir, UPDATES_DIR)
@@ -221,6 +229,16 @@ object AppUpdater {
             if (targetFile.exists()) targetFile.delete()
             if (!partFile.renameTo(targetFile)) {
                 throw IOException("Не удалось сохранить APK-файл")
+            }
+            if (!expectedPackageName.isNullOrBlank()) {
+                @Suppress("DEPRECATION")
+                val archivePkg = context.packageManager
+                    .getPackageArchiveInfo(targetFile.absolutePath, 0)
+                    ?.packageName
+                if (archivePkg != expectedPackageName) {
+                    targetFile.delete()
+                    throw IOException("Несовпадение пакета APK ($archivePkg != $expectedPackageName)")
+                }
             }
             onProgress(100)
             return targetFile
@@ -313,6 +331,15 @@ object AppUpdater {
         return trimmed.startsWith("https://", ignoreCase = true) && trimmed.length > "https://".length
     }
 
+    internal fun isAllowedHost(url: String): Boolean {
+        return try {
+            val host = URL(url.trim()).host.lowercase()
+            host in ALLOWED_HOSTS
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     internal fun normalizeVersion(raw: String): String {
         return raw.trim().removePrefix("v").removePrefix("V")
     }
@@ -379,8 +406,8 @@ object AppUpdater {
     ): HttpURLConnection {
         var currentUrl = initialUrl
         for (hop in 0..MAX_REDIRECTS) {
-            if (!isHttpsUrl(currentUrl)) {
-                throw IOException("Редирект на небезопасный URL отклонён")
+            if (!isHttpsUrl(currentUrl) || !isAllowedHost(currentUrl)) {
+                throw IOException("Редирект на неразрешённый хост отклонён")
             }
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false

@@ -1,6 +1,7 @@
 package com.neitl.launcher.ui
 
 import android.app.KeyguardManager
+import android.app.Notification
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -819,13 +820,14 @@ class LockScreenActivity : AppCompatActivity() {
                 text = "${n.appName.uppercase(ruLocale)} · ${timeFmt.format(Date(n.postTime))}"
                 setTextColor(color(R.color.text_muted))
             }
+            val redact = lockType != LockType.SWIPE && n.visibility != Notification.VISIBILITY_PUBLIC
             val title = TextView(this).apply {
                 typeface = Typeface.MONOSPACE
                 textSize = 12.5f
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-                text = n.title.ifEmpty { n.text }
-                setTextColor(color(R.color.text_primary))
+                text = if (redact) "Скрытое уведомление" else n.title.ifEmpty { n.text }
+                setTextColor(color(if (redact) R.color.text_muted else R.color.text_primary))
             }
             row.addView(meta)
             row.addView(title)
