@@ -6,6 +6,15 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish a GitHub Release with the signed APK"
+        type: boolean
+        default: false
+      release_tag:
+        description: "Release tag (e.g. v1.0.1) when publish_release is enabled"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -15,6 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       signed: ${{ steps.signing.outputs.signed }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
@@ -26,6 +36,28 @@ jobs:
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
         with:
           gradle-version: wrapper
+
+      - name: Resolve version metadata
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUM: ${{ github.run_number }}
+        run: |
+          if [ "$REF_TYPE" = "tag" ]; then
+            TAG="$REF_NAME"
+          elif [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG=""
+          fi
+          VERSION_NAME="${TAG#v}"
+          if [ -z "$VERSION_NAME" ]; then
+            VERSION_NAME="1.0.${RUN_NUM}"
+          fi
+          echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
 
       - name: Prepare signing key
         id: signing
@@ -62,7 +94,6 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
           VERSION_CODE: ${{ github.run_number }}
-          VERSION_NAME: ${{ github.ref_type == 'tag' && github.ref_name || format('1.0.{0}', github.run_number) }}
         run: |
           if [ -n "$KEYSTORE_PASSWORD" ]; then
             export KEYSTORE_PASSWORD="$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d ' \r\n\t')"
@@ -71,7 +102,7 @@ jobs:
           set -o pipefail
           ./gradlew --no-daemon testDebugUnitTest lintDebug assembleRelease 2>&1 | tee build.log
           mkdir -p out
-          cp app/build/outputs/apk/release/app-release.apk "out/NEITL-${VERSION_NAME}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "out/NEITL-v${VERSION_NAME}.apk"
 
       - name: Verify APK signature
         if: env.SIGNED == '1'
@@ -86,7 +117,9 @@ jobs:
           retention-days: 14
 
   release:
-    if: github.ref_type == 'tag' && needs.build.outputs.signed == '1'
+    if: >-
+      needs.build.outputs.signed == '1' &&
+      (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true && needs.build.outputs.release_tag != ''))
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -100,5 +133,6 @@ jobs:
       - name: Publish signed release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
         with:
+          tag_name: ${{ needs.build.outputs.release_tag }}
           files: out/*.apk
           generate_release_notes: true

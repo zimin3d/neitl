@@ -1,0 +1,321 @@
+package com.neitl.launcher.update
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+
+data class ReleaseInfo(
+    val tagName: String,
+    val version: String,
+    val title: String,
+    val notes: String,
+    val apkName: String,
+    val downloadUrl: String,
+    val sizeBytes: Long,
+    val htmlUrl: String
+)
+
+sealed class UpdateCheckResult {
+    data class UpdateAvailable(val release: ReleaseInfo) : UpdateCheckResult()
+    data class UpToDate(val currentVersion: String, val latestVersion: String?) : UpdateCheckResult()
+    data class Error(val message: String) : UpdateCheckResult()
+}
+
+object AppUpdater {
+
+    const val RELEASES_LATEST_URL = "https://api.github.com/repos/zimin3d/neitl/releases/latest"
+    private const val CONNECT_TIMEOUT_MS = 10_000
+    private const val READ_TIMEOUT_MS = 15_000
+    private const val DOWNLOAD_READ_TIMEOUT_MS = 30_000
+    private const val MAX_REDIRECTS = 5
+    private const val UPDATES_DIR = "updates"
+
+    fun checkForUpdate(
+        currentVersion: String,
+        endpointUrl: String = RELEASES_LATEST_URL
+    ): UpdateCheckResult {
+        if (!isHttpsUrl(endpointUrl)) {
+            return UpdateCheckResult.Error("Небезопасный URL обновлений")
+        }
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = openHttpsConnection(endpointUrl, currentVersion, READ_TIMEOUT_MS, acceptJson = true)
+            val code = conn.responseCode
+            if (code == HttpURLConnection.HTTP_NOT_FOUND) {
+                return UpdateCheckResult.UpToDate(currentVersion, null)
+            }
+            if (code !in 200..299) {
+                return UpdateCheckResult.Error("GitHub API вернул код $code")
+            }
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val release = parseReleaseJson(body)
+                ?: return UpdateCheckResult.Error("В релизе не найден корректный APK-файл")
+
+            if (isNewerVersion(release.version, currentVersion)) {
+                UpdateCheckResult.UpdateAvailable(release)
+            } else {
+                UpdateCheckResult.UpToDate(currentVersion, release.version)
+            }
+        } catch (e: Exception) {
+            UpdateCheckResult.Error(e.message?.takeIf { it.isNotBlank() } ?: "Ошибка сети")
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    fun downloadApk(
+        context: Context,
+        release: ReleaseInfo,
+        currentVersion: String,
+        onProgress: (Int) -> Unit
+    ): File {
+        if (!isHttpsUrl(release.downloadUrl)) {
+            throw IOException("URL загрузки должен использовать HTTPS")
+        }
+
+        val updatesDir = File(context.cacheDir, UPDATES_DIR)
+        if (!updatesDir.exists()) {
+            updatesDir.mkdirs()
+        }
+        cleanOldApks(updatesDir)
+
+        val safeName = sanitizeApkFileName(release.apkName)
+        val partFile = File(updatesDir, "$safeName.part")
+        val targetFile = File(updatesDir, safeName)
+
+        var conn: HttpURLConnection? = null
+        try {
+            conn = openHttpsConnection(
+                release.downloadUrl,
+                currentVersion,
+                DOWNLOAD_READ_TIMEOUT_MS,
+                acceptJson = false
+            )
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                throw IOException("Ошибка загрузки APK (HTTP $code)")
+            }
+
+            val total = conn.contentLengthLong.takeIf { it > 0L } ?: release.sizeBytes
+            var downloaded = 0L
+            var lastPct = -1
+
+            conn.inputStream.use { input ->
+                FileOutputStream(partFile).use { output ->
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        output.write(buf, 0, n)
+                        downloaded += n
+                        if (total > 0L) {
+                            val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                            if (pct != lastPct) {
+                                lastPct = pct
+                                onProgress(pct)
+                            }
+                        } else if (lastPct == -1) {
+                            lastPct = 0
+                            onProgress(-1)
+                        }
+                    }
+                    output.flush()
+                }
+            }
+
+            if (targetFile.exists()) targetFile.delete()
+            if (!partFile.renameTo(targetFile)) {
+                throw IOException("Не удалось сохранить APK-файл")
+            }
+            onProgress(100)
+            return targetFile
+        } catch (e: Exception) {
+            partFile.delete()
+            throw e
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    fun installApk(activity: Activity, apkFile: File): Boolean {
+        if (!activity.packageManager.canRequestPackageInstalls()) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${activity.packageName}")
+            )
+            try {
+                activity.startActivity(intent)
+            } catch (_: Exception) {
+            }
+            return false
+        }
+
+        val uri = FileProvider.getUriForFile(
+            activity,
+            "${activity.packageName}.fileprovider",
+            apkFile
+        )
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        activity.startActivity(installIntent)
+        return true
+    }
+
+    internal fun parseReleaseJson(rawJson: String): ReleaseInfo? {
+        return try {
+            val root = JSONObject(rawJson)
+            if (root.optBoolean("draft", false)) return null
+
+            val tagName = root.optString("tag_name", "").trim()
+            if (tagName.isEmpty()) return null
+
+            val assets = root.optJSONArray("assets") ?: return null
+            var bestName = ""
+            var bestUrl = ""
+            var bestSize = 0L
+
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optString("name", "").trim()
+                val url = asset.optString("browser_download_url", "").trim()
+                if (!name.lowercase().endsWith(".apk")) continue
+                if (!isHttpsUrl(url)) continue
+
+                val isPreferred = name.lowercase().contains("neitl")
+                if (bestUrl.isEmpty() || isPreferred) {
+                    bestName = name
+                    bestUrl = url
+                    bestSize = asset.optLong("size", 0L)
+                    if (isPreferred) break
+                }
+            }
+
+            if (bestUrl.isEmpty()) return null
+
+            val title = root.optString("name", "").trim().ifEmpty { tagName }
+            val notes = root.optString("body", "").trim()
+            val htmlUrl = root.optString("html_url", "").trim()
+
+            ReleaseInfo(
+                tagName = tagName,
+                version = normalizeVersion(tagName),
+                title = title,
+                notes = notes,
+                apkName = bestName,
+                downloadUrl = bestUrl,
+                sizeBytes = bestSize,
+                htmlUrl = htmlUrl
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    internal fun isHttpsUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        return trimmed.startsWith("https://", ignoreCase = true) && trimmed.length > "https://".length
+    }
+
+    internal fun normalizeVersion(raw: String): String {
+        return raw.trim().removePrefix("v").removePrefix("V")
+    }
+
+    internal fun isNewerVersion(remote: String, current: String): Boolean {
+        return compareVersions(remote, current) > 0
+    }
+
+    /**
+     * Compares two semantic version strings (e.g. "v1.2.3", "1.2.3-rc1", "1.2").
+     * Returns > 0 if [a] > [b], < 0 if [a] < [b], 0 if equal.
+     */
+    internal fun compareVersions(a: String, b: String): Int {
+        val normA = normalizeVersion(a).substringBefore("+")
+        val normB = normalizeVersion(b).substringBefore("+")
+
+        val baseA = normA.substringBefore("-")
+        val baseB = normB.substringBefore("-")
+        val preA = normA.substringAfter("-", "")
+        val preB = normB.substringAfter("-", "")
+
+        val partsA = baseA.split(".").map { it.toIntOrNull() ?: 0 }
+        val partsB = baseB.split(".").map { it.toIntOrNull() ?: 0 }
+        val maxLen = maxOf(partsA.size, partsB.size)
+
+        for (i in 0 until maxLen) {
+            val va = partsA.getOrElse(i) { 0 }
+            val vb = partsB.getOrElse(i) { 0 }
+            if (va != vb) return va.compareTo(vb)
+        }
+
+        // Same numeric base: stable release > prerelease
+        return when {
+            preA.isEmpty() && preB.isEmpty() -> 0
+            preA.isEmpty() -> 1
+            preB.isEmpty() -> -1
+            else -> preA.compareTo(preB)
+        }
+    }
+
+    internal fun sanitizeApkFileName(name: String): String {
+        val base = name.substringAfterLast('/').substringAfterLast('\\')
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .trim('_')
+        val resolved = if (base.isEmpty()) "neitl-update.apk" else base
+        return if (resolved.lowercase().endsWith(".apk")) resolved else "$resolved.apk"
+    }
+
+    private fun cleanOldApks(dir: File) {
+        dir.listFiles()?.forEach { file ->
+            if (file.isFile && (file.name.endsWith(".apk") || file.name.endsWith(".part"))) {
+                file.delete()
+            }
+        }
+    }
+
+    private fun openHttpsConnection(
+        initialUrl: String,
+        currentVersion: String,
+        readTimeoutMs: Int,
+        acceptJson: Boolean
+    ): HttpURLConnection {
+        var currentUrl = initialUrl
+        for (hop in 0..MAX_REDIRECTS) {
+            if (!isHttpsUrl(currentUrl)) {
+                throw IOException("Редирект на небезопасный URL отклонён")
+            }
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                requestMethod = "GET"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = readTimeoutMs
+                setRequestProperty("User-Agent", "NEITL/$currentVersion")
+                if (acceptJson) {
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                }
+            }
+            val code = conn.responseCode
+            if (code in 300..399) {
+                val location = conn.getHeaderField("Location")?.trim()
+                conn.disconnect()
+                if (location.isNullOrEmpty()) {
+                    throw IOException("Пустой редирект (HTTP $code)")
+                }
+                currentUrl = URL(URL(currentUrl), location).toString()
+                continue
+            }
+            return conn
+        }
+        throw IOException("Слишком много редиректов")
+    }
+}

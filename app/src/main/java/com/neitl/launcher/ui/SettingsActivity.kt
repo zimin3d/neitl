@@ -24,12 +24,17 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.neitl.launcher.BuildConfig
 import com.neitl.launcher.R
 import com.neitl.launcher.data.LockType
 import com.neitl.launcher.data.Prefs
 import com.neitl.launcher.provider.CalendarProvider
 import com.neitl.launcher.service.LockScreenService
 import com.neitl.launcher.service.NeitlNotificationService
+import com.neitl.launcher.update.AppUpdater
+import com.neitl.launcher.update.ReleaseInfo
+import com.neitl.launcher.update.UpdateCheckResult
+import java.io.File
 import java.util.concurrent.Executors
 
 class SettingsActivity : AppCompatActivity() {
@@ -44,7 +49,11 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var btnCalPerm: TextView
     private lateinit var btnOverlayPerm: TextView
     private lateinit var btnPostNotifPerm: TextView
+    private lateinit var btnCheckUpdate: TextView
+    private lateinit var txtUpdateStatus: TextView
     private var theme: ThemePalette = ThemeManager.palette(ThemeId.OLED)
+    private var updateBusy = false
+    private var pendingInstallApk: File? = null
 
     private val bgExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -63,6 +72,8 @@ class SettingsActivity : AppCompatActivity() {
         btnCalPerm = findViewById(R.id.btnCalPerm)
         btnOverlayPerm = findViewById(R.id.btnOverlayPerm)
         btnPostNotifPerm = findViewById(R.id.btnPostNotifPerm)
+        btnCheckUpdate = findViewById(R.id.btnCheckUpdate)
+        txtUpdateStatus = findViewById(R.id.txtUpdateStatus)
 
         btnTheme.setOnClickListener { showThemePicker() }
 
@@ -165,12 +176,19 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
 
+        btnCheckUpdate.setOnClickListener { checkForUpdates() }
+
         applyThemeToScreen()
     }
 
     override fun onResume() {
         super.onResume()
         updatePermissionLabels()
+        val pending = pendingInstallApk
+        if (pending != null && pending.exists() && packageManager.canRequestPackageInstalls()) {
+            pendingInstallApk = null
+            AppUpdater.installApk(this, pending)
+        }
     }
 
     override fun onDestroy() {
@@ -210,8 +228,11 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.settingsHeaderTitle).setTextColor(theme.textSecondary)
         findViewById<TextView>(R.id.labelBlocksSection).setTextColor(theme.textSecondary)
         findViewById<TextView>(R.id.labelSystemSection).setTextColor(theme.textSecondary)
+        findViewById<TextView>(R.id.labelUpdatesSection).setTextColor(theme.textSecondary)
         findViewById<View>(R.id.dividerTop).setBackgroundColor(theme.border)
         findViewById<View>(R.id.dividerBottom).setBackgroundColor(theme.border)
+        findViewById<View>(R.id.dividerUpdates).setBackgroundColor(theme.border)
+        txtUpdateStatus.setTextColor(theme.textMuted)
 
         val chipButtons = listOf(
             findViewById<TextView>(R.id.btnBack),
@@ -224,13 +245,18 @@ class SettingsActivity : AppCompatActivity() {
             btnNotifPerm,
             btnCalPerm,
             btnOverlayPerm,
-            btnPostNotifPerm
+            btnPostNotifPerm,
+            btnCheckUpdate
         )
         chipButtons.forEach { btn ->
             btn.background = ThemeManager.chipDrawable(theme, density)
             btn.setTextColor(theme.textPrimary)
         }
         findViewById<TextView>(R.id.btnPreviewLockScreen).setTextColor(theme.textSecondary)
+
+        if (!updateBusy) {
+            btnCheckUpdate.text = "[→] Проверить обновления (v${BuildConfig.VERSION_NAME})"
+        }
 
         btnTheme.text = "[→] Тема оформления: ${theme.id.label}"
         updateIconsToggleLabel()
@@ -510,6 +536,132 @@ class SettingsActivity : AppCompatActivity() {
             row.addView(btnUp)
             row.addView(btnDown)
             blocksContainer.addView(row)
+        }
+    }
+
+    private fun checkForUpdates() {
+        if (updateBusy || bgExecutor.isShutdown) return
+        updateBusy = true
+        val currentVersion = BuildConfig.VERSION_NAME
+        btnCheckUpdate.text = "[...] Проверка обновлений..."
+        btnCheckUpdate.setTextColor(theme.textSecondary)
+        txtUpdateStatus.visibility = View.GONE
+
+        bgExecutor.execute {
+            val result = AppUpdater.checkForUpdate(currentVersion)
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                updateBusy = false
+                btnCheckUpdate.text = "[→] Проверить обновления (v$currentVersion)"
+                btnCheckUpdate.setTextColor(theme.textPrimary)
+
+                when (result) {
+                    is UpdateCheckResult.UpToDate -> {
+                        val verNote = result.latestVersion?.let { " (последняя: v$it)" } ?: ""
+                        txtUpdateStatus.text = "Установлена актуальная версия v$currentVersion$verNote"
+                        txtUpdateStatus.setTextColor(theme.accent)
+                        txtUpdateStatus.visibility = View.VISIBLE
+                    }
+                    is UpdateCheckResult.Error -> {
+                        txtUpdateStatus.text = "Ошибка проверки: ${result.message}"
+                        txtUpdateStatus.setTextColor(theme.danger)
+                        txtUpdateStatus.visibility = View.VISIBLE
+                    }
+                    is UpdateCheckResult.UpdateAvailable -> {
+                        txtUpdateStatus.text = "Доступна новая версия: ${result.release.tagName}"
+                        txtUpdateStatus.setTextColor(theme.accent)
+                        txtUpdateStatus.visibility = View.VISIBLE
+                        showUpdateDialog(result.release)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showUpdateDialog(release: ReleaseInfo) {
+        val sizeMb = if (release.sizeBytes > 0L) {
+            String.format(java.util.Locale.US, "%.2f МБ", release.sizeBytes / (1024.0 * 1024.0))
+        } else {
+            ""
+        }
+        val notesBody = release.notes.ifBlank { "Нет описания изменений." }
+        val message = buildString {
+            append("Текущая версия: v${BuildConfig.VERSION_NAME}\n")
+            append("Новая версия: ${release.tagName}")
+            if (sizeMb.isNotEmpty()) append(" ($sizeMb)")
+            append("\n\n")
+            append(notesBody)
+        }
+
+        val dp = resources.displayMetrics.density
+        val scroll = ScrollView(this).apply {
+            setPadding((20 * dp).toInt(), (10 * dp).toInt(), (20 * dp).toInt(), (6 * dp).toInt())
+        }
+        val tv = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 12f
+            text = message
+            setTextColor(theme.textPrimary)
+        }
+        scroll.addView(tv)
+
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Обновление ${release.tagName}")
+            .setView(scroll)
+            .setPositiveButton("Установить") { _, _ ->
+                downloadAndInstall(release)
+            }
+            .setNegativeButton("Позже", null)
+            .show()
+    }
+
+    private fun downloadAndInstall(release: ReleaseInfo) {
+        if (updateBusy || bgExecutor.isShutdown) return
+        updateBusy = true
+        val currentVersion = BuildConfig.VERSION_NAME
+        btnCheckUpdate.text = "[...] Загрузка: 0%"
+        btnCheckUpdate.setTextColor(theme.accent)
+        txtUpdateStatus.text = "Загрузка ${release.apkName}..."
+        txtUpdateStatus.setTextColor(theme.textSecondary)
+        txtUpdateStatus.visibility = View.VISIBLE
+
+        bgExecutor.execute {
+            try {
+                val apkFile = AppUpdater.downloadApk(
+                    context = applicationContext,
+                    release = release,
+                    currentVersion = currentVersion
+                ) { pct ->
+                    mainHandler.post {
+                        if (isFinishing || isDestroyed) return@post
+                        btnCheckUpdate.text = if (pct >= 0) "[...] Загрузка: $pct%" else "[...] Загрузка..."
+                    }
+                }
+                mainHandler.post {
+                    if (isFinishing || isDestroyed) return@post
+                    updateBusy = false
+                    btnCheckUpdate.text = "[→] Проверить обновления (v$currentVersion)"
+                    btnCheckUpdate.setTextColor(theme.textPrimary)
+                    val started = AppUpdater.installApk(this, apkFile)
+                    if (started) {
+                        txtUpdateStatus.text = "Запущен установщик ${release.tagName}"
+                        txtUpdateStatus.setTextColor(theme.accent)
+                    } else {
+                        pendingInstallApk = apkFile
+                        txtUpdateStatus.text = "Разрешите установку из этого источника — установка продолжится автоматически"
+                        txtUpdateStatus.setTextColor(theme.warn)
+                    }
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    if (isFinishing || isDestroyed) return@post
+                    updateBusy = false
+                    btnCheckUpdate.text = "[→] Проверить обновления (v$currentVersion)"
+                    btnCheckUpdate.setTextColor(theme.textPrimary)
+                    txtUpdateStatus.text = "Ошибка загрузки: ${e.message ?: "неизвестная ошибка"}"
+                    txtUpdateStatus.setTextColor(theme.danger)
+                }
+            }
         }
     }
 

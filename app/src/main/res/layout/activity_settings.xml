@@ -221,5 +221,46 @@
             android:textSize="13sp"
             android:visibility="gone" />
 
+        <View
+            android:id="@+id/dividerUpdates"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="14dp"
+            android:background="@color/border_subtle" />
+
+        <TextView
+            android:id="@+id/labelUpdatesSection"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.08"
+            android:paddingTop="16dp"
+            android:paddingBottom="8dp"
+            android:text="ОБНОВЛЕНИЯ"
+            android:textColor="@color/text_secondary"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/btnCheckUpdate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_chip"
+            android:fontFamily="monospace"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="11dp"
+            android:text="[→] Проверить обновления"
+            android:textColor="@color/text_primary"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/txtUpdateStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:paddingTop="6dp"
+            android:textColor="@color/text_muted"
+            android:textSize="11.5sp"
+            android:visibility="gone" />
+
     </LinearLayout>
 </ScrollView>
