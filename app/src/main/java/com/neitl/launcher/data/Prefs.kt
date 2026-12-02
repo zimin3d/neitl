@@ -234,6 +234,35 @@ class Prefs internal constructor(
         sp.edit().putString(KEY_THEME, theme.id).apply()
     }
 
+    fun getWeatherCity(): String = sp.getString(KEY_WEATHER_CITY, DEFAULT_WEATHER_CITY) ?: DEFAULT_WEATHER_CITY
+
+    fun getWeatherLat(): Double =
+        sp.getString(KEY_WEATHER_LAT, null)?.toDoubleOrNull() ?: DEFAULT_WEATHER_LAT
+
+    fun getWeatherLon(): Double =
+        sp.getString(KEY_WEATHER_LON, null)?.toDoubleOrNull() ?: DEFAULT_WEATHER_LON
+
+    fun setWeatherLocation(city: String, lat: Double, lon: Double) {
+        sp.edit()
+            .putString(KEY_WEATHER_CITY, city.trim().ifEmpty { DEFAULT_WEATHER_CITY })
+            .putString(KEY_WEATHER_LAT, lat.toString())
+            .putString(KEY_WEATHER_LON, lon.toString())
+            .remove(KEY_WEATHER_CACHE_JSON)
+            .putLong(KEY_WEATHER_CACHE_TIME, 0L)
+            .apply()
+    }
+
+    fun getCachedWeatherJson(): String? = sp.getString(KEY_WEATHER_CACHE_JSON, null)
+
+    fun getCachedWeatherTimeMs(): Long = sp.getLong(KEY_WEATHER_CACHE_TIME, 0L)
+
+    fun saveCachedWeather(rawJson: String, fetchedAtMs: Long) {
+        sp.edit()
+            .putString(KEY_WEATHER_CACHE_JSON, rawJson)
+            .putLong(KEY_WEATHER_CACHE_TIME, fetchedAtMs)
+            .apply()
+    }
+
     private fun pbkdf2(secret: String, salt: ByteArray): ByteArray {
         val spec = PBEKeySpec(secret.toCharArray(), salt, 65_536, 256)
         return try {
@@ -378,6 +407,15 @@ class Prefs internal constructor(
         private const val KEY_LOCK_UNTIL_LEGACY = "lockout_until_ms"
         private const val KEY_LOCK_UNTIL_ELAPSED = "lockout_until_elapsed_ms"
         private const val KEY_THEME = "theme_id"
+        private const val KEY_WEATHER_CITY = "weather_city"
+        private const val KEY_WEATHER_LAT = "weather_lat"
+        private const val KEY_WEATHER_LON = "weather_lon"
+        private const val KEY_WEATHER_CACHE_JSON = "weather_cache_json"
+        private const val KEY_WEATHER_CACHE_TIME = "weather_cache_time_ms"
+
+        private const val DEFAULT_WEATHER_CITY = "Москва"
+        private const val DEFAULT_WEATHER_LAT = 55.7558
+        private const val DEFAULT_WEATHER_LON = 37.6173
 
         internal const val MAX_LOCK_FAILS = 5
         internal const val LOCKOUT_DURATION_MS = 30_000L

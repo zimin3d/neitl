@@ -124,3 +124,22 @@ data class CallLogEntry(
     val timestampMillis: Long,
     val durationSec: Long
 )
+
+data class WeatherDayForecast(
+    val dateIso: String,
+    val tempMinC: Int,
+    val tempMaxC: Int,
+    val weatherCode: Int
+)
+
+data class WeatherSnapshot(
+    val city: String,
+    val lat: Double,
+    val lon: Double,
+    val tempC: Int,
+    val feelsLikeC: Int,
+    val weatherCode: Int,
+    val windKmh: Int,
+    val fetchedAtMs: Long,
+    val daily: List<WeatherDayForecast>
+)

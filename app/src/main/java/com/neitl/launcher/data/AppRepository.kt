@@ -178,7 +178,10 @@ class AppRepository(context: Context) {
     fun launch(packageName: String, prefs: Prefs): Boolean {
         val intent = appContext.packageManager.getLaunchIntentForPackage(packageName) ?: return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (packageName == AppUpdater.PHONE_PACKAGE || packageName == AppUpdater.SMS_PACKAGE) {
+        if (packageName == AppUpdater.PHONE_PACKAGE ||
+            packageName == AppUpdater.SMS_PACKAGE ||
+            packageName == AppUpdater.CLOCK_PACKAGE
+        ) {
             intent.putExtra(EXTRA_THEME, prefs.getThemeId().id)
         }
         return try {

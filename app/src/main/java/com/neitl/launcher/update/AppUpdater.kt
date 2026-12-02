@@ -54,11 +54,13 @@ object AppUpdater {
     const val LAUNCHER_PACKAGE = "com.neitl.launcher"
     const val PHONE_PACKAGE = "com.neitl.phone"
     const val SMS_PACKAGE = "com.neitl.sms"
+    const val CLOCK_PACKAGE = "com.neitl.clock"
 
     val SUITE_APPS: List<SuiteApp> = listOf(
         SuiteApp("launcher", "NEITL Launcher", LAUNCHER_PACKAGE, "zimin3d/neitl"),
         SuiteApp("phone", "NEITL Phone", PHONE_PACKAGE, "zimin3d/neitl-phone"),
-        SuiteApp("sms", "NEITL SMS", SMS_PACKAGE, "zimin3d/neitl-sms")
+        SuiteApp("sms", "NEITL SMS", SMS_PACKAGE, "zimin3d/neitl-sms"),
+        SuiteApp("clock", "NEITL Clock", CLOCK_PACKAGE, "zimin3d/neitl-clock")
     )
 
     const val RELEASES_LATEST_URL = "https://api.github.com/repos/zimin3d/neitl/releases/latest"

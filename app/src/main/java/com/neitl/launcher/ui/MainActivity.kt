@@ -16,9 +16,11 @@ import android.text.TextWatcher
 import android.view.DragEvent
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -52,6 +54,7 @@ import com.neitl.launcher.ui.blocks.WidgetsBlockController
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.abs
 
 class MainActivity : AppCompatActivity() {
 
@@ -62,7 +65,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var mediaProvider: MediaProvider
 
     private lateinit var drawerLayout: DrawerLayout
+    private lateinit var feedScroll: ScrollView
     private lateinit var feedContainer: LinearLayout
+    private lateinit var quickShade: QuickShadeOverlay
     private lateinit var drawerSearch: EditText
     private lateinit var drawerSearchClear: TextView
     private lateinit var drawerCount: TextView
@@ -80,6 +85,9 @@ class MainActivity : AppCompatActivity() {
 
     private var renderedBlockSignature: String = ""
     private var theme: ThemePalette = ThemeManager.palette(ThemeId.OLED)
+    private var pullDownStartX = 0f
+    private var pullDownStartY = 0f
+    private var pullDownEligible = false
     private val bgExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ruLocale = Locale("ru", "RU")
@@ -113,6 +121,9 @@ class MainActivity : AppCompatActivity() {
 
     private val notifListener: (List<NotifItem>) -> Unit = { items ->
         notificationsBlock.onNotificationsUpdated(items)
+        if (::quickShade.isInitialized) {
+            quickShade.onNotificationsUpdated(items)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -128,6 +139,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         drawerLayout = findViewById(R.id.drawerLayout)
+        feedScroll = findViewById(R.id.feedScroll)
         feedContainer = findViewById(R.id.feedContainer)
         feedContainer.isFocusable = true
         feedContainer.isFocusableInTouchMode = true
@@ -217,7 +229,17 @@ class MainActivity : AppCompatActivity() {
             timeFmt = timeFmt,
             dateFmt = dateFmt,
             isTwoColumnProvider = ::isTwoColumnLayout,
-            onOpenDrawer = { drawerLayout.openDrawer(GravityCompat.START) }
+            onOpenDrawer = { drawerLayout.openDrawer(GravityCompat.START) },
+            onOpenShade = { quickShade.open() }
+        )
+
+        quickShade = QuickShadeOverlay(
+            activity = this,
+            host = findViewById<FrameLayout>(R.id.quickShadeHost),
+            prefs = prefs,
+            appRepo = appRepo,
+            timeFmt = timeFmt,
+            onOpenClock = { infoBlocks.openClockApp() }
         )
 
         setupInsets()
@@ -318,10 +340,49 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         mainHandler.removeCallbacksAndMessages(null)
+        if (::quickShade.isInitialized) {
+            quickShade.release()
+        }
         widgetsBlock.onDestroy()
         appRepo.removeListener(appsChangedListener)
         appRepo.stop()
         bgExecutor.shutdownNow()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (::quickShade.isInitialized && ::feedScroll.isInitialized) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    pullDownStartX = ev.rawX
+                    pullDownStartY = ev.rawY
+                    pullDownEligible = !quickShade.isOpen &&
+                        !drawerLayout.isDrawerOpen(GravityCompat.START) &&
+                        feedScroll.scrollY == 0
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (pullDownEligible) {
+                        val dy = ev.rawY - pullDownStartY
+                        val dx = abs(ev.rawX - pullDownStartX)
+                        if (feedScroll.scrollY > 0 || dy < -uiChrome.dp(12)) {
+                            pullDownEligible = false
+                        } else if (dy > uiChrome.dp(72) && dy > dx * 1.5f) {
+                            pullDownEligible = false
+                            quickShade.open()
+                            val cancel = MotionEvent.obtain(ev).apply {
+                                action = MotionEvent.ACTION_CANCEL
+                            }
+                            super.dispatchTouchEvent(cancel)
+                            cancel.recycle()
+                            return true
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    pullDownEligible = false
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -336,13 +397,16 @@ class MainActivity : AppCompatActivity() {
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
         when {
+            ::quickShade.isInitialized && quickShade.isOpen -> {
+                quickShade.close()
+            }
             drawerLayout.isDrawerOpen(GravityCompat.START) -> {
                 drawerLayout.closeDrawer(GravityCompat.START)
             }
             searchBlock.clearIfActive() -> Unit
             favoritesBlock.collapseExpandedFolder() -> Unit
             else -> {
-                findViewById<ScrollView>(R.id.feedScroll).smoothScrollTo(0, 0)
+                feedScroll.smoothScrollTo(0, 0)
             }
         }
     }
@@ -372,6 +436,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshAllBlocks() {
         infoBlocks.updateClockAndBattery()
+        infoBlocks.updateWeather()
         favoritesBlock.update()
         infoBlocks.updateMedia()
         notificationsBlock.update()
@@ -421,6 +486,7 @@ class MainActivity : AppCompatActivity() {
             )
             feedScroll.setPadding(bars.left, bars.top, bars.right, bars.bottom + uiChrome.dp(16))
             drawerPanel.setPadding(bars.left, bars.top, 0, bars.bottom)
+            quickShade.updateInsets(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
         ViewCompat.requestApplyInsets(drawerLayout)
@@ -520,6 +586,9 @@ class MainActivity : AppCompatActivity() {
         drawerSearch.setHintTextColor(theme.textMuted)
         drawerSearchClear.setTextColor(theme.textSecondary)
         drawerAdapter.applyTheme(theme)
+        if (::quickShade.isInitialized) {
+            quickShade.applyTheme(theme)
+        }
 
         val w = resources.configuration.screenWidthDp
         val drawerWidthDp = when {

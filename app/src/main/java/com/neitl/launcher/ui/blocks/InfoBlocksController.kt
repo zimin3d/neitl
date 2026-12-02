@@ -1,22 +1,30 @@
 package com.neitl.launcher.ui.blocks
 
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Typeface
 import android.os.BatteryManager
 import android.os.Handler
 import android.provider.AlarmClock
+import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import com.neitl.launcher.BuildConfig
 import com.neitl.launcher.R
 import com.neitl.launcher.data.AppRepository
 import com.neitl.launcher.data.BlockType
 import com.neitl.launcher.data.MediaState
+import com.neitl.launcher.data.WeatherSnapshot
 import com.neitl.launcher.provider.MediaProvider
 import com.neitl.launcher.provider.SystemStatusProvider
+import com.neitl.launcher.provider.WeatherProvider
 import com.neitl.launcher.ui.DialerActivity
 import com.neitl.launcher.ui.SettingsActivity
 import com.neitl.launcher.update.AppUpdater
@@ -35,12 +43,15 @@ class InfoBlocksController(
     private val timeFmt: SimpleDateFormat,
     private val dateFmt: SimpleDateFormat,
     private val isTwoColumnProvider: () -> Boolean,
-    private val onOpenDrawer: () -> Unit
+    private val onOpenDrawer: () -> Unit,
+    private val onOpenShade: () -> Unit
 ) {
     // Header refs
     private var clockView: TextView? = null
+    private var weatherView: TextView? = null
     private var dateView: TextView? = null
     private var headerBatteryView: TextView? = null
+    private var latestWeather: WeatherSnapshot? = null
 
     // Media refs
     private var mediaRoot: LinearLayout? = null
@@ -55,6 +66,7 @@ class InfoBlocksController(
 
     fun clearViews() {
         clockView = null
+        weatherView = null
         dateView = null
         headerBatteryView = null
         mediaRoot = null
@@ -105,8 +117,15 @@ class InfoBlocksController(
                     marginEnd = ui.dp(8)
                 }
             }
-            contentDescription = "Открыть часы"
-            setOnClickListener { openClockApp() }
+        }
+
+        val clockWeatherRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                if (narrow && !landscape) LinearLayout.LayoutParams.MATCH_PARENT else LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
 
         clockView = TextView(ctx).apply {
@@ -120,16 +139,66 @@ class InfoBlocksController(
             maxLines = 1
             setTextColor(ui.color(R.color.text_primary))
             includeFontPadding = false
+            contentDescription = "Открыть часы"
+            setOnClickListener { openClockApp() }
+        }
+
+        weatherView = TextView(ctx).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = when {
+                tablet -> 16f
+                narrow -> 14.5f
+                else -> 15.5f
+            }
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL
+            minHeight = ui.dp(40)
+            setPadding(ui.dp(8), ui.dp(2), ui.dp(8), ui.dp(2))
+            setTextColor(ui.color(R.color.text_secondary))
+            background = ui.rowBg()
+            contentDescription = "Погода и прогноз"
+            layoutParams = LinearLayout.LayoutParams(
+                if (narrow && !landscape) 0 else LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                if (narrow && !landscape) 1f else 0f
+            ).apply {
+                marginStart = ui.dp(8)
+            }
+            setOnClickListener { showWeatherDialog() }
+        }
+
+        val btnShade = TextView(ctx).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 15f
+            text = "▾"
+            contentDescription = "Быстрая шторка"
+            gravity = Gravity.CENTER
+            background = ui.chipBg()
+            setTextColor(ui.color(R.color.text_secondary))
+            layoutParams = LinearLayout.LayoutParams(
+                ui.dp(if (narrow && !landscape) 40 else 42),
+                ui.dp(if (narrow && !landscape) 40 else chipSizeDp)
+            )
+            ui.attachPressScale(this)
+            setOnClickListener { onOpenShade() }
+        }
+
+        clockWeatherRow.addView(clockView)
+        clockWeatherRow.addView(weatherView)
+        if (narrow && !landscape) {
+            clockWeatherRow.addView(btnShade)
         }
 
         val metaRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             if (landscape) {
-                setPadding(ui.dp(16), 0, 0, ui.dp(4))
+                setPadding(ui.dp(14), 0, 0, ui.dp(6))
             } else {
                 setPadding(0, ui.dp(3), 0, 0)
             }
+            setOnClickListener { openClockApp() }
         }
 
         val metaTextSize = when {
@@ -155,7 +224,7 @@ class InfoBlocksController(
 
         metaRow.addView(dateView)
         metaRow.addView(headerBatteryView)
-        left.addView(clockView)
+        left.addView(clockWeatherRow)
         left.addView(metaRow)
 
         val btnDialer = ui.makeIconChipButton(R.drawable.ic_phone, "Телефон и контакты", chipSizeDp) {
@@ -218,13 +287,14 @@ class InfoBlocksController(
             }
             root.addView(actionsRow)
         } else {
-            listOf(btnDialer, btnSms, btnDrawer, btnSettings).forEachIndexed { idx, btn ->
+            listOf<View>(btnShade, btnDialer, btnSms, btnDrawer, btnSettings).forEachIndexed { idx, btn ->
                 if (idx > 0) {
                     (btn.layoutParams as LinearLayout.LayoutParams).marginStart = ui.dp(chipGapDp)
                 }
                 root.addView(btn)
             }
         }
+        applyWeatherToView()
         return root
     }
 
@@ -413,9 +483,155 @@ class InfoBlocksController(
         }
     }
 
-    private fun openClockApp() {
+    fun updateWeather(forceRefresh: Boolean = false) {
+        if (weatherView == null || bgExecutor.isShutdown) return
         try {
-            ui.activity.startActivity(
+            bgExecutor.execute {
+                val snapshot = WeatherProvider.fetchWeather(
+                    prefs = ui.prefs,
+                    userAgentVersion = BuildConfig.VERSION_NAME,
+                    forceRefresh = forceRefresh
+                )
+                mainHandler.post {
+                    if (ui.activity.isFinishing || ui.activity.isDestroyed) return@post
+                    if (snapshot != null) {
+                        latestWeather = snapshot
+                    }
+                    applyWeatherToView()
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun applyWeatherToView() {
+        val tv = weatherView ?: return
+        val snap = latestWeather
+        if (snap == null) {
+            tv.text = "☁ --°"
+            tv.setTextColor(ui.color(R.color.text_muted))
+            return
+        }
+        val glyph = WeatherProvider.glyphForWmoCode(snap.weatherCode)
+        val temp = WeatherProvider.formatTemp(snap.tempC)
+        val tablet = ui.activity.resources.configuration.screenWidthDp >= 720
+        tv.text = if (tablet) {
+            val feels = WeatherProvider.formatTemp(snap.feelsLikeC)
+            "$glyph $temp · ощущ. $feels · ${snap.city}"
+        } else {
+            "$glyph $temp"
+        }
+        tv.setTextColor(ui.color(R.color.text_primary))
+    }
+
+    private fun showWeatherDialog() {
+        val ctx = ui.activity
+        val snap = latestWeather
+        val body = buildString {
+            if (snap == null) {
+                append("Город: ${ui.prefs.getWeatherCity()}\n")
+                append("Данные погоды пока не загружены.\n")
+                append("Проверьте подключение и нажмите «Обновить».")
+            } else {
+                val glyph = WeatherProvider.glyphForWmoCode(snap.weatherCode)
+                val label = WeatherProvider.labelForWmoCode(snap.weatherCode)
+                append("$glyph ${WeatherProvider.formatTemp(snap.tempC)}  $label\n")
+                append("Ощущается: ${WeatherProvider.formatTemp(snap.feelsLikeC)}   Ветер: ${snap.windKmh} км/ч\n")
+                if (snap.daily.isNotEmpty()) {
+                    append("\nПРОГНОЗ НА 3 ДНЯ\n")
+                    snap.daily.take(3).forEachIndexed { idx, day ->
+                        val dayLabel = when (idx) {
+                            0 -> "Сегодня"
+                            1 -> "Завтра "
+                            else -> day.dateIso.takeLast(5).replace("-", ".")
+                        }
+                        val dGlyph = WeatherProvider.glyphForWmoCode(day.weatherCode)
+                        val minT = WeatherProvider.formatTemp(day.tempMinC)
+                        val maxT = WeatherProvider.formatTemp(day.tempMaxC)
+                        append("$dayLabel  $dGlyph  $minT .. $maxT  ${WeatherProvider.labelForWmoCode(day.weatherCode)}\n")
+                    }
+                }
+            }
+        }.trimEnd()
+
+        val scroll = ScrollView(ctx).apply {
+            setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(8))
+        }
+        val tv = TextView(ctx).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 12.5f
+            text = body
+            setTextColor(ui.color(R.color.text_primary))
+        }
+        scroll.addView(tv)
+
+        AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Погода · ${snap?.city ?: ui.prefs.getWeatherCity()}")
+            .setView(scroll)
+            .setPositiveButton("Обновить") { _, _ ->
+                Toast.makeText(ctx, "Обновление погоды...", Toast.LENGTH_SHORT).show()
+                updateWeather(forceRefresh = true)
+            }
+            .setNeutralButton("Город") { _, _ ->
+                showWeatherCityDialog()
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun showWeatherCityDialog() {
+        val ctx = ui.activity
+        val input = EditText(ctx).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 14f
+            hint = "Например: Москва"
+            setText(ui.prefs.getWeatherCity())
+            setSelection(text.length)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            setTextColor(ui.color(R.color.text_primary))
+            setHintTextColor(ui.color(R.color.text_muted))
+            setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12))
+        }
+
+        AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Город погоды")
+            .setView(input)
+            .setPositiveButton("Сохранить") { _, _ ->
+                val query = input.text?.toString()?.trim().orEmpty()
+                if (query.isEmpty() || bgExecutor.isShutdown) return@setPositiveButton
+                Toast.makeText(ctx, "Поиск города...", Toast.LENGTH_SHORT).show()
+                bgExecutor.execute {
+                    val found = WeatherProvider.geocodeCity(query, BuildConfig.VERSION_NAME)
+                    mainHandler.post {
+                        if (ctx.isFinishing || ctx.isDestroyed) return@post
+                        if (found != null) {
+                            ui.prefs.setWeatherLocation(found.first, found.second, found.third)
+                            Toast.makeText(ctx, "Город: ${found.first}", Toast.LENGTH_SHORT).show()
+                            updateWeather(forceRefresh = true)
+                        } else {
+                            Toast.makeText(ctx, "Город не найден", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    fun openClockApp() {
+        val ctx = ui.activity
+        val clockIntent = ctx.packageManager.getLaunchIntentForPackage(AppUpdater.CLOCK_PACKAGE)
+        if (clockIntent != null) {
+            clockIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            clockIntent.putExtra(AppRepository.EXTRA_THEME, ui.theme.id.id)
+            try {
+                ctx.startActivity(clockIntent)
+                return
+            } catch (_: Exception) {
+            }
+        }
+        try {
+            ctx.startActivity(
                 Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
         } catch (_: Exception) {

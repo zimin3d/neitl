@@ -31,6 +31,7 @@ import com.neitl.launcher.R
 import com.neitl.launcher.data.LockType
 import com.neitl.launcher.data.Prefs
 import com.neitl.launcher.provider.CalendarProvider
+import com.neitl.launcher.provider.WeatherProvider
 import com.neitl.launcher.service.LockScreenService
 import com.neitl.launcher.service.NeitlNotificationService
 import com.neitl.launcher.update.AppUpdater
@@ -338,6 +339,54 @@ class SettingsActivity : AppCompatActivity() {
                 renderActiveTab()
             }
         )
+
+        contentContainer.addView(makeSectionLabel("ПОГОДА", topPadDp = 14))
+        contentContainer.addView(
+            makeChipAction(
+                text = "[→] Город погоды: ${prefs.getWeatherCity()}",
+                textColor = theme.textPrimary
+            ) {
+                showWeatherCityDialog()
+            }
+        )
+    }
+
+    private fun showWeatherCityDialog() {
+        val input = EditText(this).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 14f
+            hint = "Например: Москва"
+            setText(prefs.getWeatherCity())
+            setSelection(text.length)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            setTextColor(theme.textPrimary)
+            setHintTextColor(theme.textMuted)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Город погоды")
+            .setView(input)
+            .setPositiveButton("Сохранить") { _, _ ->
+                val query = input.text?.toString()?.trim().orEmpty()
+                if (query.isEmpty() || bgExecutor.isShutdown) return@setPositiveButton
+                Toast.makeText(this, "Поиск города...", Toast.LENGTH_SHORT).show()
+                bgExecutor.execute {
+                    val found = WeatherProvider.geocodeCity(query, BuildConfig.VERSION_NAME)
+                    mainHandler.post {
+                        if (isFinishing || isDestroyed) return@post
+                        if (found != null) {
+                            prefs.setWeatherLocation(found.first, found.second, found.third)
+                            Toast.makeText(this, "Город: ${found.first}", Toast.LENGTH_SHORT).show()
+                            renderActiveTab()
+                        } else {
+                            Toast.makeText(this, "Город не найден", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
     }
 
     private fun makeColorDot(fillColor: Int, strokeColor: Int, marginEndDp: Int = 5): View {

@@ -116,19 +116,19 @@ class AppUpdaterTest {
     }
 
     @Test
-    fun configuresThreeSuiteAppsAndResolvesInstallUpdateStates() {
-        assertEquals(3, AppUpdater.SUITE_APPS.size)
+    fun configuresFourSuiteAppsAndResolvesInstallUpdateStates() {
+        assertEquals(4, AppUpdater.SUITE_APPS.size)
         assertEquals(
-            listOf("com.neitl.launcher", "com.neitl.phone", "com.neitl.sms"),
+            listOf("com.neitl.launcher", "com.neitl.phone", "com.neitl.sms", "com.neitl.clock"),
             AppUpdater.SUITE_APPS.map { it.packageName }
         )
         assertEquals(
-            listOf("zimin3d/neitl", "zimin3d/neitl-phone", "zimin3d/neitl-sms"),
+            listOf("zimin3d/neitl", "zimin3d/neitl-phone", "zimin3d/neitl-sms", "zimin3d/neitl-clock"),
             AppUpdater.SUITE_APPS.map { it.repo }
         )
         assertEquals(
-            "https://api.github.com/repos/zimin3d/neitl-phone/releases/latest",
-            AppUpdater.latestReleaseUrl("zimin3d/neitl-phone")
+            "https://api.github.com/repos/zimin3d/neitl-clock/releases/latest",
+            AppUpdater.latestReleaseUrl("zimin3d/neitl-clock")
         )
 
         val rel = ReleaseInfo(

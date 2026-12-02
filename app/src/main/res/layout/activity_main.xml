@@ -5,26 +5,38 @@
     android:layout_height="match_parent"
     android:background="@color/bg_black">
 
-    <!-- Main vertical AIO feed -->
-    <ScrollView
-        android:id="@+id/feedScroll"
+    <!-- Main vertical AIO feed + Terminal Quick Shade overlay -->
+    <FrameLayout
+        android:id="@+id/homeRoot"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="@color/bg_black"
-        android:clipToPadding="false"
-        android:fillViewport="true"
-        android:overScrollMode="never"
-        android:scrollbars="none">
+        android:layout_height="match_parent">
 
-        <LinearLayout
-            android:id="@+id/feedContainer"
+        <ScrollView
+            android:id="@+id/feedScroll"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingHorizontal="16dp"
-            android:paddingTop="12dp"
-            android:paddingBottom="28dp" />
-    </ScrollView>
+            android:layout_height="match_parent"
+            android:background="@color/bg_black"
+            android:clipToPadding="false"
+            android:fillViewport="true"
+            android:overScrollMode="never"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/feedContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingHorizontal="16dp"
+                android:paddingTop="12dp"
+                android:paddingBottom="28dp" />
+        </ScrollView>
+
+        <FrameLayout
+            android:id="@+id/quickShadeHost"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+    </FrameLayout>
 
     <!-- Left side app drawer -->
     <LinearLayout
