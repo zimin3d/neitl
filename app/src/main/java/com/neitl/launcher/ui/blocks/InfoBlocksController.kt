@@ -76,21 +76,33 @@ class InfoBlocksController(
     fun buildHeader(): View {
         val ctx = ui.activity
         val landscape = isTwoColumnProvider()
-        val narrow = ctx.resources.configuration.screenWidthDp <= 340
-        val chipSizeDp = if (narrow) 42 else 48
-        val chipGapDp = if (narrow) 6 else 8
+        val widthDp = ctx.resources.configuration.screenWidthDp
+        val narrow = widthDp <= 360
+        val chipSizeDp = when {
+            narrow -> 44
+            widthDp < 420 -> 42
+            else -> 46
+        }
+        val chipGapDp = 6
 
         val root = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = if (narrow && !landscape) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            gravity = if (narrow && !landscape) Gravity.START else Gravity.CENTER_VERTICAL
             setPadding(0, ui.dp(2), 0, ui.dp(10))
         }
 
         val left = LinearLayout(ctx).apply {
             orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             if (landscape) gravity = Gravity.BOTTOM
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = ui.dp(if (narrow) 6 else 8)
+            layoutParams = if (narrow && !landscape) {
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            } else {
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = ui.dp(8)
+                }
             }
             contentDescription = "Открыть часы"
             setOnClickListener { openClockApp() }
@@ -100,7 +112,7 @@ class InfoBlocksController(
             typeface = Typeface.MONOSPACE
             textSize = when {
                 landscape -> 34f
-                narrow -> 34f
+                narrow -> 36f
                 else -> 38f
             }
             maxLines = 1
@@ -120,7 +132,7 @@ class InfoBlocksController(
 
         dateView = TextView(ctx).apply {
             typeface = Typeface.MONOSPACE
-            textSize = if (narrow) 11.5f else 12.5f
+            textSize = if (narrow) 12f else 12.5f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             setTextColor(ui.color(R.color.text_secondary))
@@ -128,9 +140,9 @@ class InfoBlocksController(
 
         headerBatteryView = TextView(ctx).apply {
             typeface = Typeface.MONOSPACE
-            textSize = if (narrow) 11.5f else 12.5f
+            textSize = if (narrow) 12f else 12.5f
             maxLines = 1
-            setPadding(ui.dp(if (narrow) 6 else 10), 0, 0, 0)
+            setPadding(ui.dp(if (narrow) 8 else 10), 0, 0, 0)
             setTextColor(ui.color(R.color.text_secondary))
         }
 
@@ -153,22 +165,71 @@ class InfoBlocksController(
                 ctx.startActivity(Intent(ctx, DialerActivity::class.java))
             }
         }
+
+        val btnSms = ui.makeIconChipButton(R.drawable.ic_sms, "Сообщения", chipSizeDp) {
+            val smsIntent = ctx.packageManager.getLaunchIntentForPackage(AppUpdater.SMS_PACKAGE)
+            if (smsIntent != null) {
+                smsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                smsIntent.putExtra(AppRepository.EXTRA_THEME, ui.theme.id.id)
+                try {
+                    ctx.startActivity(smsIntent)
+                } catch (_: Exception) {
+                    openFallbackMessaging(ctx)
+                }
+            } else {
+                openFallbackMessaging(ctx)
+            }
+        }
+
         val btnDrawer = ui.makeIconChipButton(R.drawable.ic_menu, "Все приложения", chipSizeDp) {
             onOpenDrawer()
-        }.apply {
-            (layoutParams as LinearLayout.LayoutParams).marginStart = ui.dp(chipGapDp)
         }
+
         val btnSettings = ui.makeIconChipButton(R.drawable.ic_settings, "Настройки", chipSizeDp) {
             ctx.startActivity(Intent(ctx, SettingsActivity::class.java))
-        }.apply {
-            (layoutParams as LinearLayout.LayoutParams).marginStart = ui.dp(chipGapDp)
         }
 
         root.addView(left)
-        root.addView(btnDialer)
-        root.addView(btnDrawer)
-        root.addView(btnSettings)
+
+        if (narrow && !landscape) {
+            // Sleek 4-button terminal action bar on narrow screens (e.g. 384px mini-phone)
+            // so clock, date, and battery never wrap or collide
+            val actionsRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = ui.dp(8)
+                }
+            }
+            listOf(btnDialer, btnSms, btnDrawer, btnSettings).forEachIndexed { idx, btn ->
+                btn.layoutParams = LinearLayout.LayoutParams(0, ui.dp(chipSizeDp), 1f).apply {
+                    if (idx < 3) marginEnd = ui.dp(chipGapDp)
+                }
+                actionsRow.addView(btn)
+            }
+            root.addView(actionsRow)
+        } else {
+            listOf(btnDialer, btnSms, btnDrawer, btnSettings).forEachIndexed { idx, btn ->
+                if (idx > 0) {
+                    (btn.layoutParams as LinearLayout.LayoutParams).marginStart = ui.dp(chipGapDp)
+                }
+                root.addView(btn)
+            }
+        }
         return root
+    }
+
+    private fun openFallbackMessaging(ctx: android.content.Context) {
+        try {
+            val intent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_APP_MESSAGING)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(intent)
+        } catch (_: Exception) {
+        }
     }
 
     fun updateClockAndBattery(batteryIntent: Intent? = null) {

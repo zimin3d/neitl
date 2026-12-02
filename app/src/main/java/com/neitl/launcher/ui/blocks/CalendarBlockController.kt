@@ -12,6 +12,7 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -106,9 +107,12 @@ class CalendarBlockController(
         val btnPrev = makeNavBtn("‹", "Предыдущий месяц") { shiftMonth(-1) }
         monthTitleView = TextView(ctx).apply {
             typeface = Typeface.MONOSPACE
-            textSize = 11.5f
-            letterSpacing = 0.06f
+            textSize = if (ctx.resources.configuration.screenWidthDp <= 340) 11f else 11.5f
+            letterSpacing = 0.05f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.CENTER
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
             setTextColor(ui.color(R.color.text_primary))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -208,28 +212,35 @@ class CalendarBlockController(
         val todayY = now.get(Calendar.YEAR)
         val todayM = now.get(Calendar.MONTH)
         val todayD = now.get(Calendar.DAY_OF_MONTH)
+        val cellGap = ui.dp(1)
 
-        // Weekday header row
+        // Weekday header row (aligned pixel-for-pixel with day cells below)
         val weekHeader = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, ui.dp(2))
+            setPadding(0, 0, 0, ui.dp(4))
         }
         CalendarUtils.RU_WEEKDAYS.forEachIndexed { idx, wd ->
             val tv = TextView(ctx).apply {
                 typeface = Typeface.MONOSPACE
                 textSize = if (narrow) 10f else 10.5f
                 gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                includeFontPadding = false
                 text = wd
                 setTextColor(ui.color(if (idx >= 5) R.color.text_muted else R.color.text_secondary))
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = cellGap
+                    marginEnd = cellGap
+                }
             }
             weekHeader.addView(tv)
         }
         container.addView(weekHeader)
 
         val cells = CalendarUtils.buildMonthGrid(displayedYear, displayedMonth)
-        val cellHeight = ui.dp(if (narrow) 34 else 38)
+        val cellHeight = ui.dp(if (narrow) 36 else 40)
         val density = ctx.resources.displayMetrics.density
+        val dotSize = ui.dp(4)
 
         cells.chunked(7).forEach { week ->
             val row = LinearLayout(ctx).apply {
@@ -240,10 +251,10 @@ class CalendarBlockController(
                 val isSelected = cell.year == selectedYear && cell.monthZeroBased == selectedMonth && cell.dayOfMonth == selectedDay
                 val hasEvents = cell.inCurrentMonth && !monthEventsByDay[cell.dayOfMonth].isNullOrEmpty()
 
-                val cellBox = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER
-                    layoutParams = LinearLayout.LayoutParams(0, cellHeight, 1f)
+                val cellBox = FrameLayout(ctx).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, cellHeight, 1f).apply {
+                        setMargins(cellGap, cellGap, cellGap, cellGap)
+                    }
                     background = when {
                         isSelected -> GradientDrawable().apply {
                             setColor(ui.theme.chip)
@@ -272,11 +283,18 @@ class CalendarBlockController(
                     }
                 }
 
+                // Dead-center day number inside frame (never shifted by event dot)
                 val dayTv = TextView(ctx).apply {
                     typeface = Typeface.MONOSPACE
                     textSize = if (narrow) 11.5f else 12f
                     text = cell.dayOfMonth.toString()
+                    gravity = Gravity.CENTER
+                    textAlignment = View.TEXT_ALIGNMENT_CENTER
                     includeFontPadding = false
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
                     setTextColor(
                         when {
                             isToday -> ui.theme.accent
@@ -286,17 +304,25 @@ class CalendarBlockController(
                         }
                     )
                 }
+                cellBox.addView(dayTv)
 
-                val dotTv = TextView(ctx).apply {
-                    typeface = Typeface.MONOSPACE
-                    textSize = 8f
-                    text = if (hasEvents) "•" else " "
-                    includeFontPadding = false
-                    setTextColor(if (isToday || isSelected) ui.theme.accent else ui.theme.textSecondary)
+                if (hasEvents) {
+                    val dot = View(ctx).apply {
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(if (isToday || isSelected) ui.theme.accent else ui.theme.textSecondary)
+                        }
+                        layoutParams = FrameLayout.LayoutParams(
+                            dotSize,
+                            dotSize,
+                            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                        ).apply {
+                            bottomMargin = ui.dp(3)
+                        }
+                    }
+                    cellBox.addView(dot)
                 }
 
-                cellBox.addView(dayTv)
-                cellBox.addView(dotTv)
                 row.addView(cellBox)
             }
             container.addView(row)
@@ -566,13 +592,15 @@ class CalendarBlockController(
     }
 
     private fun makeNavBtn(label: String, desc: String, onClick: () -> Unit): TextView {
+        val narrow = ui.activity.resources.configuration.screenWidthDp <= 340
         return TextView(ui.activity).apply {
             typeface = Typeface.MONOSPACE
-            textSize = 14f
+            textSize = if (narrow) 13f else 14f
             text = "[$label]"
             contentDescription = desc
             gravity = Gravity.CENTER
-            minWidth = ui.dp(40)
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            minWidth = ui.dp(if (narrow) 34 else 40)
             minHeight = ui.dp(40)
             background = ui.rowBg()
             setTextColor(ui.color(R.color.text_secondary))
