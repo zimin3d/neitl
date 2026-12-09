@@ -948,7 +948,7 @@ class LockScreenActivity : Activity() {
 
     companion object {
         @Volatile
-        var isUnlockedSession: Boolean = true
+        var isUnlockedSession: Boolean = false
 
         @Volatile
         var isShowing: Boolean = false

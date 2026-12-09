@@ -8,11 +8,14 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 data class SuiteApp(
     val id: String,
@@ -68,6 +71,8 @@ object AppUpdater {
     private const val READ_TIMEOUT_MS = 15_000
     private const val DOWNLOAD_READ_TIMEOUT_MS = 30_000
     private const val MAX_REDIRECTS = 5
+    private const val MAX_JSON_BYTES = 512 * 1024
+    private const val MAX_APK_BYTES = 50L * 1024L * 1024L
     private const val UPDATES_DIR = "updates"
 
     internal val ALLOWED_HOSTS: Set<String> = setOf(
@@ -110,7 +115,7 @@ object AppUpdater {
             if (code !in 200..299) {
                 return SuiteAppStatus.Error("GitHub API: HTTP $code")
             }
-            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val body = readUtf8Bounded(conn.inputStream, MAX_JSON_BYTES)
             val release = parseReleaseJson(body)
                 ?: return SuiteAppStatus.Error("В релизе нет APK")
             resolveSuiteStatus(installedVersion, release)
@@ -149,7 +154,7 @@ object AppUpdater {
             if (code !in 200..299) {
                 return UpdateCheckResult.Error("GitHub API вернул код $code")
             }
-            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val body = readUtf8Bounded(conn.inputStream, MAX_JSON_BYTES)
             val release = parseReleaseJson(body)
                 ?: return UpdateCheckResult.Error("В релизе не найден корректный APK-файл")
 
@@ -211,8 +216,11 @@ object AppUpdater {
                     while (true) {
                         val n = input.read(buf)
                         if (n <= 0) break
-                        output.write(buf, 0, n)
                         downloaded += n
+                        if (downloaded > MAX_APK_BYTES) {
+                            throw IOException("Размер APK превышает допустимый лимит (50 МБ)")
+                        }
+                        output.write(buf, 0, n)
                         if (total > 0L) {
                             val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
                             if (pct != lastPct) {
@@ -234,12 +242,19 @@ object AppUpdater {
             }
             if (!expectedPackageName.isNullOrBlank()) {
                 @Suppress("DEPRECATION")
-                val archivePkg = context.packageManager
-                    .getPackageArchiveInfo(targetFile.absolutePath, 0)
-                    ?.packageName
+                val archiveInfo = context.packageManager
+                    .getPackageArchiveInfo(
+                        targetFile.absolutePath,
+                        PackageManager.GET_SIGNATURES
+                    )
+                val archivePkg = archiveInfo?.packageName
                 if (archivePkg != expectedPackageName) {
                     targetFile.delete()
                     throw IOException("Несовпадение пакета APK ($archivePkg != $expectedPackageName)")
+                }
+                if (!verifyMatchesAppSignature(context, archiveInfo)) {
+                    targetFile.delete()
+                    throw IOException("Подпись скачанного APK не совпадает с ключом NEITL")
                 }
             }
             onProgress(100)
@@ -388,6 +403,48 @@ object AppUpdater {
             .trim('_')
         val resolved = if (base.isEmpty()) "neitl-update.apk" else base
         return if (resolved.lowercase().endsWith(".apk")) resolved else "$resolved.apk"
+    }
+
+    private fun readUtf8Bounded(stream: InputStream, maxBytes: Int): String {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8 * 1024)
+        var total = 0
+        stream.use { input ->
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) {
+                    throw IOException("Ответ сервера превышает лимит размера")
+                }
+                out.write(buf, 0, n)
+            }
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verifyMatchesAppSignature(
+        context: Context,
+        archiveInfo: android.content.pm.PackageInfo?
+    ): Boolean {
+        val archiveSigs = archiveInfo?.signatures ?: return false
+        if (archiveSigs.isEmpty()) return false
+        val ownSigs = try {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.GET_SIGNATURES
+            ).signatures
+        } catch (_: Exception) {
+            null
+        } ?: return false
+        if (ownSigs.isEmpty()) return false
+        val md = MessageDigest.getInstance("SHA-256")
+        val ownHashes = ownSigs.map { md.digest(it.toByteArray()) }
+        return archiveSigs.any { sig ->
+            val h = md.digest(sig.toByteArray())
+            ownHashes.any { MessageDigest.isEqual(it, h) }
+        }
     }
 
     private fun cleanOldApks(dir: File, prefix: String) {

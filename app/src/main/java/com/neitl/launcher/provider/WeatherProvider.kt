@@ -4,6 +4,7 @@ import com.neitl.launcher.data.Prefs
 import com.neitl.launcher.data.WeatherDayForecast
 import com.neitl.launcher.data.WeatherSnapshot
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -14,6 +15,7 @@ object WeatherProvider {
 
     private const val CONNECT_TIMEOUT_MS = 8_000
     private const val READ_TIMEOUT_MS = 10_000
+    private const val MAX_RESPONSE_BYTES = 512 * 1024
     private const val CACHE_TTL_MS = 30L * 60L * 1000L
 
     internal val ALLOWED_HOSTS: Set<String> = setOf(
@@ -198,7 +200,19 @@ object WeatherProvider {
                 setRequestProperty("Accept", "application/json")
             }
             if (conn.responseCode in 200..299) {
-                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(8 * 1024)
+                var total = 0
+                conn.inputStream.use { input ->
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > MAX_RESPONSE_BYTES) return null
+                        out.write(buf, 0, n)
+                    }
+                }
+                out.toString(Charsets.UTF_8.name())
             } else {
                 null
             }
