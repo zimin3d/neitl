@@ -1,5 +1,6 @@
 package com.neitl.launcher.ui
 
+import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.Context
@@ -18,13 +19,13 @@ import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.GravityCompat
 import androidx.core.view.ViewCompat
@@ -56,7 +57,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.abs
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : Activity() {
 
     private lateinit var prefs: Prefs
     private lateinit var appRepo: AppRepository
@@ -141,8 +142,8 @@ class MainActivity : AppCompatActivity() {
         drawerLayout = findViewById(R.id.drawerLayout)
         feedScroll = findViewById(R.id.feedScroll)
         feedContainer = findViewById(R.id.feedContainer)
-        feedContainer.isFocusable = true
-        feedContainer.isFocusableInTouchMode = true
+        feedContainer.isFocusable = false
+        feedContainer.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         drawerSearch = findViewById(R.id.drawerSearch)
         drawerSearchClear = findViewById(R.id.drawerSearchClear)
         drawerCount = findViewById(R.id.drawerCount)
@@ -295,7 +296,9 @@ class MainActivity : AppCompatActivity() {
         refreshAllBlocks()
         updateDrawerList()
         searchBlock.clearFocus()
-        feedContainer.requestFocus()
+        if (!feedContainer.isInTouchMode) {
+            focusFirstFeedItem()
+        }
 
         mainHandler.removeCallbacks(systemTickRunnable)
         if (isSystemBlockActive()) {
@@ -310,6 +313,9 @@ class MainActivity : AppCompatActivity() {
         super.onTrimMemory(level)
         if (::appRepo.isInitialized) {
             appRepo.trimMemory(level)
+        }
+        if (::calendarProvider.isInitialized && level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            calendarProvider.invalidateCache()
         }
     }
 
@@ -392,6 +398,28 @@ class MainActivity : AppCompatActivity() {
         refreshAllBlocks()
         updateDrawerList()
         searchBlock.restoreQuery(savedQuery)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_MENU) {
+            if (drawerLayout.isDrawerOpen(GravityCompat.START)) {
+                drawerLayout.closeDrawer(GravityCompat.START)
+            } else {
+                drawerLayout.openDrawer(GravityCompat.START)
+            }
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private fun focusFirstFeedItem() {
+        feedContainer.post {
+            val focusables = ArrayList<View>()
+            feedContainer.addFocusables(focusables, View.FOCUS_DOWN)
+            val target = focusables.firstOrNull { it.isShown && it !is EditText }
+                ?: focusables.firstOrNull { it.isShown }
+            target?.requestFocus()
+        }
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
@@ -532,12 +560,24 @@ class MainActivity : AppCompatActivity() {
             drawerSearch.setText("")
         }
 
+        val drawerPanel = findViewById<LinearLayout>(R.id.drawerPanel)
+        drawerPanel.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+
         drawerLayout.addDrawerListener(object : DrawerLayout.SimpleDrawerListener() {
+            override fun onDrawerOpened(drawerView: View) {
+                drawerPanel.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+                recycler.post { recycler.requestFocus() }
+            }
+
             override fun onDrawerClosed(drawerView: View) {
                 if (drawerSearch.text.isNotEmpty()) {
                     drawerSearch.setText("")
                 }
                 uiChrome.hideKeyboard(drawerSearch)
+                drawerPanel.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                if (!feedContainer.isInTouchMode) {
+                    focusFirstFeedItem()
+                }
             }
         })
     }
@@ -556,7 +596,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun favoriteColumnCount(): Int {
         val w = resources.configuration.screenWidthDp
+        val isTv = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
         return when {
+            isTv && w >= 720 -> 4
             !isTwoColumnLayout() && w >= 720 -> 4
             isTwoColumnLayout() || w >= 600 -> 3
             else -> 2

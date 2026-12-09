@@ -1,6 +1,7 @@
 package com.neitl.launcher.ui
 
 import android.Manifest
+import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -21,7 +22,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -42,7 +42,7 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
 
-class SettingsActivity : AppCompatActivity() {
+class SettingsActivity : Activity() {
 
     private enum class Tab(val label: String) {
         APPEARANCE("ВИД"),
@@ -63,6 +63,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private var theme: ThemePalette = ThemeManager.palette(ThemeId.OLED)
     private var activeTab: Tab = Tab.APPEARANCE
+    private var firstResume = true
     private var checkingAll = false
     private var downloadingAppId: String? = null
     private var pendingInstallApk: File? = null
@@ -93,6 +94,7 @@ class SettingsActivity : AppCompatActivity() {
             activeTab = Tab.entries.getOrElse(savedInstanceState.getInt(STATE_TAB, 0)) { Tab.APPEARANCE }
         }
 
+        btnBack.isFocusable = true
         btnBack.setOnClickListener { finish() }
         ThemeManager.attachPressScale(btnBack)
 
@@ -105,6 +107,11 @@ class SettingsActivity : AppCompatActivity() {
         ViewCompat.requestApplyInsets(outerLayout)
 
         applyThemeAndRender()
+        tabBar.post {
+            if (!tabBar.isInTouchMode) {
+                tabBar.getChildAt(activeTab.ordinal)?.requestFocus()
+            }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -114,7 +121,11 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        renderActiveTab()
+        if (firstResume) {
+            firstResume = false
+        } else {
+            renderActiveTab()
+        }
         val pending = pendingInstallApk
         if (pending != null && pending.exists() && packageManager.canRequestPackageInstalls()) {
             pendingInstallApk = null
@@ -239,6 +250,7 @@ class SettingsActivity : AppCompatActivity() {
                 minHeight = dp(if (twoPane) 48 else 44)
                 if (twoPane) setPadding(dp(14), dp(8), dp(14), dp(8))
                 background = ThemeManager.chipDrawable(theme, density)
+                isFocusable = true
                 setTextColor(if (selected) theme.accent else theme.textSecondary)
                 layoutParams = if (twoPane) {
                     LinearLayout.LayoutParams(
@@ -259,6 +271,7 @@ class SettingsActivity : AppCompatActivity() {
                         scrollView.scrollTo(0, 0)
                         renderTabBar()
                         renderActiveTab()
+                        tabBar.getChildAt(tab.ordinal)?.requestFocus()
                     }
                 }
             }
@@ -292,6 +305,7 @@ class SettingsActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER_VERTICAL
                 minimumHeight = dp(48)
                 background = ThemeManager.chipDrawable(theme, density)
+                isFocusable = true
                 setPadding(dp(12), dp(10), dp(12), dp(10))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -303,6 +317,11 @@ class SettingsActivity : AppCompatActivity() {
                 setOnClickListener {
                     prefs.setThemeId(id)
                     applyThemeAndRender()
+                    contentContainer.post {
+                        if (!contentContainer.isInTouchMode) {
+                            contentContainer.getChildAt(ThemeId.entries.indexOf(id) + 1)?.requestFocus()
+                        }
+                    }
                 }
             }
 
@@ -407,6 +426,65 @@ class SettingsActivity : AppCompatActivity() {
     // TAB 2: ЭКРАН (Short single-line block names, ON/OFF chip, 44dp ▲/▼)
     // -------------------------------------------------------------------------
     private fun renderScreenTab() {
+        contentContainer.addView(makeSectionLabel("ПРЕСЕТЫ"))
+        val presetRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        val btnTvPreset = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 12f
+            text = "[ ТВ / Минимум ]"
+            gravity = Gravity.CENTER
+            minHeight = dp(44)
+            isFocusable = true
+            background = ThemeManager.chipDrawable(theme, resources.displayMetrics.density)
+            setTextColor(theme.accent)
+            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                marginEnd = dp(6)
+            }
+            ThemeManager.attachPressScale(this)
+            setOnClickListener {
+                val keep = setOf(
+                    com.neitl.launcher.data.BlockType.HEADER,
+                    com.neitl.launcher.data.BlockType.SEARCH,
+                    com.neitl.launcher.data.BlockType.FAVORITES
+                )
+                com.neitl.launcher.data.BlockType.entries.forEach { b ->
+                    prefs.setBlockEnabled(b, b in keep)
+                }
+                Toast.makeText(this@SettingsActivity, "Включён режим ТВ / Минимум", Toast.LENGTH_SHORT).show()
+                renderActiveTab()
+            }
+        }
+        val btnFullPreset = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 12f
+            text = "[ Все блоки ]"
+            gravity = Gravity.CENTER
+            minHeight = dp(44)
+            isFocusable = true
+            background = ThemeManager.chipDrawable(theme, resources.displayMetrics.density)
+            setTextColor(theme.textPrimary)
+            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f)
+            ThemeManager.attachPressScale(this)
+            setOnClickListener {
+                com.neitl.launcher.data.BlockType.entries.forEach { b ->
+                    prefs.setBlockEnabled(b, true)
+                }
+                Toast.makeText(this@SettingsActivity, "Все блоки включены", Toast.LENGTH_SHORT).show()
+                renderActiveTab()
+            }
+        }
+        presetRow.addView(btnTvPreset)
+        presetRow.addView(btnFullPreset)
+        contentContainer.addView(presetRow)
+
         contentContainer.addView(makeSectionLabel("БЛОКИ И ПОРЯДОК"))
         val order = prefs.getBlockOrder().toMutableList()
         val density = resources.displayMetrics.density

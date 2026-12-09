@@ -2,6 +2,7 @@ package com.neitl.launcher.ui
 
 import android.app.KeyguardManager
 import android.app.Notification
+import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -28,7 +29,6 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -46,7 +46,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 
-class LockScreenActivity : AppCompatActivity() {
+class LockScreenActivity : Activity() {
 
     private lateinit var prefs: Prefs
     private lateinit var systemProvider: SystemStatusProvider

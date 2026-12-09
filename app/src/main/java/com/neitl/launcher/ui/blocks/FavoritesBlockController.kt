@@ -77,6 +77,7 @@ class FavoritesBlockController(
             minHeight = ui.dp(44)
             setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4))
             background = ui.rowBg()
+            isFocusable = true
             setTextColor(ui.color(R.color.text_secondary))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -96,6 +97,7 @@ class FavoritesBlockController(
             minWidth = ui.dp(44)
             minHeight = ui.dp(44)
             background = ui.rowBg()
+            isFocusable = true
             setTextColor(ui.color(R.color.text_secondary))
             setOnClickListener { onPickFavorites() }
         }
@@ -182,6 +184,7 @@ class FavoritesBlockController(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = ui.chipBg()
+            isFocusable = true
             minimumHeight = ui.dp(48)
             setPadding(ui.dp(11), ui.dp(13), ui.dp(11), ui.dp(13))
             val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -226,6 +229,7 @@ class FavoritesBlockController(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = ui.chipBg()
+            isFocusable = true
             minimumHeight = ui.dp(48)
             setPadding(ui.dp(11), ui.dp(13), ui.dp(11), ui.dp(13))
             val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)

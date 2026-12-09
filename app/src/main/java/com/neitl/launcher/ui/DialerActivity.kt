@@ -1,5 +1,6 @@
 package com.neitl.launcher.ui
 
+import android.app.Activity
 import android.Manifest
 import android.app.AlertDialog
 import android.content.ClipData
@@ -30,7 +31,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -45,7 +45,7 @@ import com.neitl.launcher.provider.ContactsProvider
 import com.neitl.launcher.util.PhoneUtils
 import java.util.concurrent.Executors
 
-class DialerActivity : AppCompatActivity() {
+class DialerActivity : Activity() {
 
     private enum class Tab { DIAL, CONTACTS, RECENTS }
 

@@ -106,7 +106,7 @@ class InfoBlocksController(
 
         val left = LinearLayout(ctx).apply {
             orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-            if (landscape) gravity = Gravity.BOTTOM
+            if (landscape) gravity = Gravity.CENTER_VERTICAL
             layoutParams = if (narrow && !landscape) {
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -139,6 +139,7 @@ class InfoBlocksController(
             maxLines = 1
             setTextColor(ui.color(R.color.text_primary))
             includeFontPadding = false
+            isFocusable = true
             contentDescription = "Открыть часы"
             setOnClickListener { openClockApp() }
         }
@@ -157,6 +158,7 @@ class InfoBlocksController(
             setPadding(ui.dp(8), ui.dp(2), ui.dp(8), ui.dp(2))
             setTextColor(ui.color(R.color.text_secondary))
             background = ui.rowBg()
+            isFocusable = true
             contentDescription = "Погода и прогноз"
             layoutParams = LinearLayout.LayoutParams(
                 if (narrow && !landscape) 0 else LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -175,6 +177,7 @@ class InfoBlocksController(
             contentDescription = "Быстрая шторка"
             gravity = Gravity.CENTER
             background = ui.chipBg()
+            isFocusable = true
             setTextColor(ui.color(R.color.text_secondary))
             layoutParams = LinearLayout.LayoutParams(
                 ui.dp(if (narrow && !landscape) 40 else 42),
@@ -194,7 +197,7 @@ class InfoBlocksController(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             if (landscape) {
-                setPadding(ui.dp(14), 0, 0, ui.dp(6))
+                setPadding(ui.dp(14), 0, 0, 0)
             } else {
                 setPadding(0, ui.dp(3), 0, 0)
             }
@@ -265,10 +268,19 @@ class InfoBlocksController(
             ctx.startActivity(Intent(ctx, SettingsActivity::class.java))
         }
 
+        val hasTelephony = ctx.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TELEPHONY)
+        val actionButtons = mutableListOf<View>()
+        if (hasTelephony) {
+            actionButtons.add(btnDialer)
+            actionButtons.add(btnSms)
+        }
+        actionButtons.add(btnDrawer)
+        actionButtons.add(btnSettings)
+
         root.addView(left)
 
         if (narrow && !landscape) {
-            // Sleek 4-button terminal action bar on narrow screens (e.g. 384px mini-phone)
+            // Sleek terminal action bar on narrow screens (e.g. 384px mini-phone)
             // so clock, date, and battery never wrap or collide
             val actionsRow = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -279,15 +291,16 @@ class InfoBlocksController(
                     topMargin = ui.dp(8)
                 }
             }
-            listOf(btnDialer, btnSms, btnDrawer, btnSettings).forEachIndexed { idx, btn ->
+            actionButtons.forEachIndexed { idx, btn ->
                 btn.layoutParams = LinearLayout.LayoutParams(0, ui.dp(chipSizeDp), 1f).apply {
-                    if (idx < 3) marginEnd = ui.dp(chipGapDp)
+                    if (idx < actionButtons.lastIndex) marginEnd = ui.dp(chipGapDp)
                 }
                 actionsRow.addView(btn)
             }
             root.addView(actionsRow)
         } else {
-            listOf<View>(btnShade, btnDialer, btnSms, btnDrawer, btnSettings).forEachIndexed { idx, btn ->
+            val wideButtons = listOf<View>(btnShade) + actionButtons
+            wideButtons.forEachIndexed { idx, btn ->
                 if (idx > 0) {
                     (btn.layoutParams as LinearLayout.LayoutParams).marginStart = ui.dp(chipGapDp)
                 }
@@ -320,6 +333,14 @@ class InfoBlocksController(
         } else {
             ui.activity.applicationContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         } ?: return
+
+        val isTv = ui.activity.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+        val present = intent.getBooleanExtra(BatteryManager.EXTRA_PRESENT, true)
+        if (isTv || !present) {
+            headerBatteryView?.visibility = View.GONE
+            return
+        }
+        headerBatteryView?.visibility = View.VISIBLE
 
         val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)

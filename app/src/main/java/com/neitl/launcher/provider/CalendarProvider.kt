@@ -18,6 +18,14 @@ class CalendarProvider(context: Context) {
     private val appContext = context.applicationContext
     private val monthCache = ConcurrentHashMap<Pair<Int, Int>, List<CalendarEventItem>>()
 
+    private fun isProviderAvailable(): Boolean {
+        return try {
+            appContext.packageManager.resolveContentProvider(CalendarContract.AUTHORITY, 0) != null
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun hasPermission(): Boolean = hasReadPermission()
 
     fun hasReadPermission(): Boolean {
@@ -39,7 +47,7 @@ class CalendarProvider(context: Context) {
     }
 
     fun getUpcomingEvents(daysAhead: Int = 7, limit: Int = 5): List<CalendarEventItem> {
-        if (!hasReadPermission()) return emptyList()
+        if (!hasReadPermission() || !isProviderAvailable()) return emptyList()
         val now = System.currentTimeMillis()
         val end = now + daysAhead * 24L * 60L * 60L * 1000L
         return queryInstances(now, end, limit).filter { it.endMillis >= now }
@@ -50,7 +58,7 @@ class CalendarProvider(context: Context) {
         monthZeroBased: Int,
         forceRefresh: Boolean = false
     ): List<CalendarEventItem> {
-        if (!hasReadPermission()) return emptyList()
+        if (!hasReadPermission() || !isProviderAvailable()) return emptyList()
         val key = year to monthZeroBased
         if (!forceRefresh) {
             monthCache[key]?.let { return it }
@@ -68,7 +76,7 @@ class CalendarProvider(context: Context) {
     }
 
     fun getWritableCalendars(): List<WritableCalendar> {
-        if (!hasReadPermission()) return emptyList()
+        if (!hasReadPermission() || !isProviderAvailable()) return emptyList()
         val projection = arrayOf(
             CalendarContract.Calendars._ID,
             CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,

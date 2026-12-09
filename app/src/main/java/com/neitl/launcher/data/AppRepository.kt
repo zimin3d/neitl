@@ -24,14 +24,13 @@ import java.util.concurrent.Executors
 class AppRepository(context: Context) {
 
     private val appContext = context.applicationContext
-    private val isLowRam: Boolean =
-        (appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
+    private val isLowRam: Boolean = detectLowRam(appContext)
     private val workerPool = Executors.newFixedThreadPool(if (isLowRam) 1 else 2)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val listeners = mutableSetOf<() -> Unit>()
     private val iconSizePx: Int = (24f * appContext.resources.displayMetrics.density).toInt().coerceAtLeast(24)
 
-    private val maxCacheBytes: Int = if (isLowRam) 2 * 1024 * 1024 else 4 * 1024 * 1024
+    private val maxCacheBytes: Int = if (isLowRam) 1 * 1024 * 1024 else 4 * 1024 * 1024
     private val iconCache = object : LruCache<String, BitmapDrawable>(maxCacheBytes) {
         override fun sizeOf(key: String, value: BitmapDrawable): Int {
             return value.bitmap?.allocationByteCount?.coerceAtLeast(1) ?: 1024
@@ -95,7 +94,8 @@ class AppRepository(context: Context) {
 
     fun trimMemory(level: Int) {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
-            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            (isLowRam && level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
         ) {
             iconCache.evictAll()
         } else {
@@ -118,10 +118,14 @@ class AppRepository(context: Context) {
         try {
             workerPool.execute {
                 val pm = appContext.packageManager
-                val intent = Intent(Intent.ACTION_MAIN, null).apply {
+                val launcherIntent = Intent(Intent.ACTION_MAIN, null).apply {
                     addCategory(Intent.CATEGORY_LAUNCHER)
                 }
-                val resolved = pm.queryIntentActivities(intent, 0)
+                val leanbackIntent = Intent(Intent.ACTION_MAIN, null).apply {
+                    addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
+                }
+                val resolved = pm.queryIntentActivities(launcherIntent, 0) +
+                    pm.queryIntentActivities(leanbackIntent, 0)
                 val myPkg = appContext.packageName
                 val seen = HashSet<String>()
                 val list = ArrayList<AppItem>(resolved.size)
@@ -176,7 +180,10 @@ class AppRepository(context: Context) {
     }
 
     fun launch(packageName: String, prefs: Prefs): Boolean {
-        val intent = appContext.packageManager.getLaunchIntentForPackage(packageName) ?: return false
+        val pm = appContext.packageManager
+        val intent = pm.getLaunchIntentForPackage(packageName)
+            ?: pm.getLeanbackLaunchIntentForPackage(packageName)
+            ?: return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (packageName == AppUpdater.PHONE_PACKAGE ||
             packageName == AppUpdater.SMS_PACKAGE ||
@@ -266,6 +273,15 @@ class AppRepository(context: Context) {
 
     companion object {
         const val EXTRA_THEME = "com.neitl.EXTRA_THEME"
+        private const val LOW_RAM_THRESHOLD_BYTES = 1_500_000_000L
+
+        private fun detectLowRam(context: Context): Boolean {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
+            if (am.isLowRamDevice) return true
+            val memInfo = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(memInfo)
+            return memInfo.totalMem in 1L..LOW_RAM_THRESHOLD_BYTES
+        }
 
         fun filterAndRank(
             apps: List<AppItem>,

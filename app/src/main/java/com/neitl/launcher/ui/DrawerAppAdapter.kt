@@ -38,6 +38,7 @@ class DrawerAppAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
         val v = LayoutInflater.from(parent.context)
             .inflate(R.layout.item_drawer_app, parent, false)
+        v.isFocusable = true
         v.background = ThemeManager.rowRippleDrawable(theme)
         return Holder(v)
     }

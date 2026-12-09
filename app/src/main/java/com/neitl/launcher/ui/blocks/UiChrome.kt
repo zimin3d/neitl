@@ -84,6 +84,7 @@ class UiChrome(
                 minWidth = dp(48)
                 minHeight = dp(40)
                 background = rowBg()
+                isFocusable = true
                 setTextColor(color(R.color.text_secondary))
                 setOnClickListener { onAction() }
             }
@@ -108,6 +109,7 @@ class UiChrome(
             scaleType = ImageView.ScaleType.CENTER
             contentDescription = description
             background = chipBg()
+            isFocusable = true
             layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
             attachPressScale(this)
             setOnClickListener { onClick() }
