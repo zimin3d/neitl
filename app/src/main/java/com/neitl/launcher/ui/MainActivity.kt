@@ -132,6 +132,7 @@ class MainActivity : Activity() {
         setContentView(R.layout.activity_main)
 
         prefs = Prefs(this)
+        prefs.applyOrientation(this)
         appRepo = AppRepository(this)
         calendarProvider = CalendarProvider(this)
         systemProvider = SystemStatusProvider(this)
@@ -270,6 +271,7 @@ class MainActivity : Activity() {
         if (syncLockVisibilityAndGuard()) {
             return
         }
+        prefs.applyOrientation(this)
         rebuildFeedIfNeeded()
         widgetsBlock.ensureListening()
 

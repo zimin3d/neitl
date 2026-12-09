@@ -96,6 +96,7 @@ class DialerActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
+        prefs.applyOrientation(this)
         contactsProvider = ContactsProvider(this)
         theme = ThemeManager.palette(prefs.getThemeId())
         ThemeManager.applySystemBars(this, theme)

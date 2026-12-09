@@ -31,8 +31,8 @@ android {
         applicationId = "com.neitl.launcher"
         minSdk = 26
         targetSdk = 34
-        versionCode = (System.getenv("VERSION_CODE")?.toIntOrNull()) ?: 28
-        versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.5.0"
+        versionCode = (System.getenv("VERSION_CODE")?.toIntOrNull()) ?: 29
+        versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.5.1"
     }
 
     signingConfigs {

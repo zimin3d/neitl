@@ -99,6 +99,7 @@ class LockScreenActivity : Activity() {
         }
 
         prefs = Prefs(this)
+        prefs.applyOrientation(this)
         theme = ThemeManager.palette(prefs.getThemeId())
         ThemeManager.applySystemBars(this, theme)
         lockType = if (prefs.hasLockSecret()) prefs.getLockType() else LockType.SWIPE

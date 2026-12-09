@@ -81,6 +81,7 @@ class SettingsActivity : Activity() {
         setContentView(R.layout.activity_settings)
 
         prefs = Prefs(this)
+        prefs.applyOrientation(this)
         outerLayout = findViewById(R.id.settingsOuter)
         bodyLayout = findViewById(R.id.settingsBody)
         headerTitle = findViewById(R.id.settingsHeaderTitle)
@@ -484,6 +485,47 @@ class SettingsActivity : Activity() {
         presetRow.addView(btnTvPreset)
         presetRow.addView(btnFullPreset)
         contentContainer.addView(presetRow)
+
+        contentContainer.addView(makeSectionLabel("ОРИЕНТАЦИЯ ЭКРАНА"))
+        val orientRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(10)
+            }
+        }
+        val curOrient = prefs.getOrientationMode()
+        val orientOptions = listOf(
+            Prefs.ORIENTATION_AUTO to "Авто",
+            Prefs.ORIENTATION_PORTRAIT to "Портрет",
+            Prefs.ORIENTATION_LANDSCAPE to "Горизонт"
+        )
+        orientOptions.forEachIndexed { idx, (mode, label) ->
+            val selected = curOrient == mode
+            val btn = TextView(this).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 11.5f
+                text = if (selected) "[$label]" else label
+                gravity = Gravity.CENTER
+                minHeight = dp(44)
+                isFocusable = true
+                background = ThemeManager.chipDrawable(theme, resources.displayMetrics.density)
+                setTextColor(if (selected) theme.accent else theme.textSecondary)
+                layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                    if (idx < orientOptions.lastIndex) marginEnd = dp(6)
+                }
+                ThemeManager.attachPressScale(this)
+                setOnClickListener {
+                    prefs.setOrientationMode(mode)
+                    prefs.applyOrientation(this@SettingsActivity)
+                    renderActiveTab()
+                }
+            }
+            orientRow.addView(btn)
+        }
+        contentContainer.addView(orientRow)
 
         contentContainer.addView(makeSectionLabel("БЛОКИ И ПОРЯДОК"))
         val order = prefs.getBlockOrder().toMutableList()

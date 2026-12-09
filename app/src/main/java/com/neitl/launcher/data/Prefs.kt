@@ -1,6 +1,8 @@
 package com.neitl.launcher.data
 
+import android.app.Activity
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.content.SharedPreferences
 import android.os.SystemClock
 import com.neitl.launcher.ui.ThemeId
@@ -354,6 +356,23 @@ class Prefs internal constructor(
         sp.edit().putString(KEY_WIDGETS, arr.toString()).apply()
     }
 
+    fun getOrientationMode(): String = sp.getString(KEY_ORIENTATION_MODE, ORIENTATION_AUTO) ?: ORIENTATION_AUTO
+
+    fun setOrientationMode(mode: String) {
+        sp.edit().putString(KEY_ORIENTATION_MODE, mode).apply()
+    }
+
+    fun applyOrientation(activity: Activity) {
+        val target = when (getOrientationMode()) {
+            ORIENTATION_PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            ORIENTATION_LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        if (activity.requestedOrientation != target) {
+            activity.requestedOrientation = target
+        }
+    }
+
     fun getNotes(): List<NoteItem> {
         val raw = sp.getString(KEY_NOTES, null) ?: return emptyList()
         return try {
@@ -407,6 +426,10 @@ class Prefs internal constructor(
         private const val KEY_LOCK_UNTIL_LEGACY = "lockout_until_ms"
         private const val KEY_LOCK_UNTIL_ELAPSED = "lockout_until_elapsed_ms"
         private const val KEY_THEME = "theme_id"
+        private const val KEY_ORIENTATION_MODE = "orientation_mode"
+        const val ORIENTATION_AUTO = "auto"
+        const val ORIENTATION_PORTRAIT = "portrait"
+        const val ORIENTATION_LANDSCAPE = "landscape"
         private const val KEY_WEATHER_CITY = "weather_city"
         private const val KEY_WEATHER_LAT = "weather_lat"
         private const val KEY_WEATHER_LON = "weather_lon"

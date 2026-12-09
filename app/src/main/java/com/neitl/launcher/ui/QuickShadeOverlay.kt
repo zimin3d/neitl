@@ -739,11 +739,18 @@ class QuickShadeOverlay(
         }
         try {
             val cur = Settings.System.getInt(activity.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0)
-            Settings.System.putInt(
-                activity.contentResolver,
-                Settings.System.ACCELEROMETER_ROTATION,
-                if (cur == 1) 0 else 1
-            )
+            if (cur == 1) {
+                @Suppress("DEPRECATION")
+                val rot = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    activity.display?.rotation ?: android.view.Surface.ROTATION_0
+                } else {
+                    activity.windowManager.defaultDisplay.rotation
+                }
+                Settings.System.putInt(activity.contentResolver, Settings.System.USER_ROTATION, rot)
+                Settings.System.putInt(activity.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0)
+            } else {
+                Settings.System.putInt(activity.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 1)
+            }
             renderToggles()
         } catch (_: Exception) {
         }
