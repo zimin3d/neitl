@@ -82,6 +82,13 @@ object AppUpdater {
         "release-assets.githubusercontent.com"
     )
 
+    internal val EXPECTED_CERT_SHA256: Map<String, String> = mapOf(
+        LAUNCHER_PACKAGE to "645e41e1d4e9e5f8b673cc66a2f3c7d7414cf26b81eee826403cbc2d2104c575",
+        PHONE_PACKAGE to "54a6b4235bf0ac5355fe91e0a59ea4d5b445c43a9927851b91975e1c832cded6",
+        SMS_PACKAGE to "2c3728d874d810e5dc891575e7519b0c1cf9f6bd117002dbf6d3fca051bb0191",
+        CLOCK_PACKAGE to "3931522551ec8321c3c085ea4311bfd6599e2624a4464e06d22ed74414732f8c"
+    )
+
     fun latestReleaseUrl(repo: String): String =
         "https://api.github.com/repos/${repo.trim()}/releases/latest"
 
@@ -252,7 +259,7 @@ object AppUpdater {
                     targetFile.delete()
                     throw IOException("Несовпадение пакета APK ($archivePkg != $expectedPackageName)")
                 }
-                if (!verifyMatchesAppSignature(context, archiveInfo)) {
+                if (!verifyMatchesExpectedSignature(context, expectedPackageName, archiveInfo)) {
                     targetFile.delete()
                     throw IOException("Подпись скачанного APK не совпадает с ключом NEITL")
                 }
@@ -424,12 +431,21 @@ object AppUpdater {
     }
 
     @Suppress("DEPRECATION")
-    private fun verifyMatchesAppSignature(
+    private fun verifyMatchesExpectedSignature(
         context: Context,
+        expectedPackageName: String,
         archiveInfo: android.content.pm.PackageInfo?
     ): Boolean {
         val archiveSigs = archiveInfo?.signatures ?: return false
         if (archiveSigs.isEmpty()) return false
+        val md = MessageDigest.getInstance("SHA-256")
+        val archiveHashes = archiveSigs.map { sig ->
+            md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }
+        val pinned = EXPECTED_CERT_SHA256[expectedPackageName]
+        if (pinned != null) {
+            return archiveHashes.any { MessageDigest.isEqual(it.toByteArray(), pinned.toByteArray()) }
+        }
         val ownSigs = try {
             context.packageManager.getPackageInfo(
                 context.packageName,
@@ -438,12 +454,11 @@ object AppUpdater {
         } catch (_: Exception) {
             null
         } ?: return false
-        if (ownSigs.isEmpty()) return false
-        val md = MessageDigest.getInstance("SHA-256")
-        val ownHashes = ownSigs.map { md.digest(it.toByteArray()) }
-        return archiveSigs.any { sig ->
-            val h = md.digest(sig.toByteArray())
-            ownHashes.any { MessageDigest.isEqual(it, h) }
+        val ownHashes = ownSigs.map { sig ->
+            md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }
+        return archiveHashes.any { h ->
+            ownHashes.any { MessageDigest.isEqual(it.toByteArray(), h.toByteArray()) }
         }
     }
 
