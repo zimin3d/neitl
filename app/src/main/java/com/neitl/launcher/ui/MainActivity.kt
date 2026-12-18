@@ -8,10 +8,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.DragEvent
@@ -89,11 +91,44 @@ class MainActivity : Activity() {
     private var pullDownStartX = 0f
     private var pullDownStartY = 0f
     private var pullDownEligible = false
+    private var isActivityResumed = false
+    private var stoppedSinceLastResume = false
+    private var pendingQuickstepRecoveryStage = 0
+    private var lastResumeUptimeMs = 0L
     private val bgExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ruLocale = Locale("ru", "RU")
     private val timeFmt = SimpleDateFormat("HH:mm", ruLocale)
     private val dateFmt = SimpleDateFormat("EEE, dd MMM", ruLocale)
+
+    /**
+     * Workaround for an Android 14/15 OEM Quickstep (e.g. FreemeOS) bug where swiping up
+     * while already on a 3rd-party Home launcher causes RecentsTransitionHandler to leave the
+     * Home root task layer hidden in SurfaceFlinger after finishTransition().
+     * Stage 1 recovers fast swipes (~440ms); Stage 2 catches slower swipes (~740-1100ms)
+     * unless the user already interacted with the visible launcher.
+     */
+    private val quickstepRecoveryRunnable = Runnable {
+        if (!isActivityResumed || isFinishing || isDestroyed) return@Runnable
+        val nextStage = pendingQuickstepRecoveryStage.coerceIn(1, 2)
+        pendingQuickstepRecoveryStage = 0
+        val recover = Intent(this, MainActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+            addCategory(Intent.CATEGORY_HOME)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION
+            )
+            putExtra(EXTRA_SURFACE_RECOVERY_STAGE, nextStage)
+        }
+        try {
+            startActivity(recover)
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        } catch (_: Exception) {
+        }
+    }
 
     private val systemTickRunnable = object : Runnable {
         override fun run() {
@@ -252,6 +287,13 @@ class MainActivity : Activity() {
         LockScreenService.sync(this)
 
         rebuildFeedIfNeeded()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            intent.getIntExtra(EXTRA_SURFACE_RECOVERY_STAGE, 0) == 1 &&
+            isGestureNavigationEnabled()
+        ) {
+            pendingQuickstepRecoveryStage = 2
+        }
     }
 
     override fun onStart() {
@@ -263,13 +305,39 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            !stoppedSinceLastResume &&
+            intent.hasCategory(Intent.CATEGORY_HOME) &&
+            intent.getIntExtra(EXTRA_SURFACE_RECOVERY_STAGE, 0) == 0 &&
+            isGestureNavigationEnabled()
+        ) {
+            pendingQuickstepRecoveryStage = 1
+        }
         syncLockVisibilityAndGuard()
     }
 
     override fun onResume() {
         super.onResume()
+        isActivityResumed = true
+        stoppedSinceLastResume = false
+        lastResumeUptimeMs = android.os.SystemClock.uptimeMillis()
+        mainHandler.removeCallbacks(quickstepRecoveryRunnable)
         if (syncLockVisibilityAndGuard()) {
+            pendingQuickstepRecoveryStage = 0
             return
+        }
+        if (pendingQuickstepRecoveryStage in 1..2) {
+            val scale = try {
+                Settings.Global.getFloat(contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f)
+            } catch (_: Exception) {
+                1f
+            }.coerceIn(0.25f, 2f)
+            val delayMs = if (pendingQuickstepRecoveryStage == 1) {
+                (480L + (240L * scale)).toLong()
+            } else {
+                (550L + (250L * scale)).toLong()
+            }
+            mainHandler.postDelayed(quickstepRecoveryRunnable, delayMs)
         }
         prefs.applyOrientation(this)
         rebuildFeedIfNeeded()
@@ -323,6 +391,9 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        isActivityResumed = false
+        pendingQuickstepRecoveryStage = 0
+        mainHandler.removeCallbacks(quickstepRecoveryRunnable)
         mainHandler.removeCallbacks(systemTickRunnable)
         NeitlNotificationService.removeListener(notifListener)
         mediaProvider.stop()
@@ -337,6 +408,9 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
+        stoppedSinceLastResume = true
+        pendingQuickstepRecoveryStage = 0
+        mainHandler.removeCallbacks(quickstepRecoveryRunnable)
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
         if (prefs.isLockScreenEnabled() && pm != null && !pm.isInteractive) {
             LockScreenActivity.isUnlockedSession = false
@@ -358,6 +432,14 @@ class MainActivity : Activity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            val elapsed = android.os.SystemClock.uptimeMillis() - lastResumeUptimeMs
+            val cancelThreshold = if (pendingQuickstepRecoveryStage == 2) 150L else 480L
+            if (elapsed > cancelThreshold) {
+                pendingQuickstepRecoveryStage = 0
+                mainHandler.removeCallbacks(quickstepRecoveryRunnable)
+            }
+        }
         if (::quickShade.isInitialized && ::feedScroll.isInitialized) {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -476,6 +558,7 @@ class MainActivity : Activity() {
         if (isSystemBlockActive()) {
             infoBlocks.updateSystem()
         }
+        ThemeManager.applyTypography(drawerLayout, prefs.getFontScale(), prefs.isBoldText())
     }
 
     private fun syncLockVisibilityAndGuard(): Boolean {
@@ -586,8 +669,9 @@ class MainActivity : Activity() {
 
     private fun updateDrawerList() {
         val q = drawerSearch.text?.toString().orEmpty().trim()
-        val list = if (q.isEmpty()) appRepo.getAllApps() else appRepo.search(q, prefs, 200)
+        val list = if (q.isEmpty()) appRepo.getVisibleApps(prefs) else appRepo.search(q, prefs, 200)
         drawerCount.text = list.size.toString()
+        drawerAdapter.applyTypography(prefs.getFontScale(), prefs.isBoldText())
         drawerAdapter.submit(list, prefs.getFavorites().toSet(), prefs.showIcons())
     }
 
@@ -659,7 +743,9 @@ class MainActivity : Activity() {
         val rightSet = prefs.getRightColumnBlocks()
         val rightSig = rightSet.joinToString(",") { it.id }
         val themeSig = prefs.getThemeId().id
-        val sig = "$themeSig|$layoutMode:${blocks.joinToString(",") { it.id }}|$rightSig"
+        val hiddenSig = prefs.getHiddenApps().sorted().joinToString(",")
+        val typoSig = "${prefs.getFontScale()}|${prefs.isBoldText()}|${prefs.isBlockSystemSettingsEnabled()}|$hiddenSig"
+        val sig = "$themeSig|$typoSig|$layoutMode:${blocks.joinToString(",") { it.id }}|$rightSig"
         if (!force && sig == renderedBlockSignature) return
         renderedBlockSignature = sig
 
@@ -724,6 +810,7 @@ class MainActivity : Activity() {
         } else {
             appendBlocksTo(feedContainer, blocks)
         }
+        ThemeManager.applyTypography(drawerLayout, prefs.getFontScale(), prefs.isBoldText())
     }
 
     private fun appendBlocksTo(target: LinearLayout, blocks: List<BlockType>) {
@@ -806,9 +893,18 @@ class MainActivity : Activity() {
         widgetsBlock.clearViews()
     }
 
+    private fun isGestureNavigationEnabled(): Boolean {
+        return try {
+            Settings.Secure.getInt(contentResolver, "navigation_mode", 0) == 2
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     companion object {
         private const val REQ_CALENDAR = 102
         private const val REQ_WRITE_CALENDAR = 106
         private const val SYSTEM_TICK_MS = 20_000L
+        private const val EXTRA_SURFACE_RECOVERY_STAGE = "com.neitl.EXTRA_SURFACE_RECOVERY_STAGE"
     }
 }

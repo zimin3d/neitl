@@ -136,6 +136,123 @@ class Prefs internal constructor(
         sp.edit().putBoolean(KEY_SHOW_ICONS, show).apply()
     }
 
+    fun getFontScale(): Float = sp.getFloat(KEY_FONT_SCALE, 1.0f).coerceIn(0.85f, 1.6f)
+
+    fun setFontScale(scale: Float) {
+        sp.edit().putFloat(KEY_FONT_SCALE, scale.coerceIn(0.85f, 1.6f)).apply()
+    }
+
+    fun isBoldText(): Boolean = sp.getBoolean(KEY_BOLD_TEXT, false)
+
+    fun setBoldText(bold: Boolean) {
+        sp.edit().putBoolean(KEY_BOLD_TEXT, bold).apply()
+    }
+
+    fun getHiddenApps(): Set<String> {
+        val raw = sp.getString(KEY_HIDDEN_APPS, null) ?: return emptySet()
+        if (raw.isBlank()) return emptySet()
+        return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    }
+
+    fun setHiddenApps(packages: Set<String>) {
+        val clean = packages.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        sp.edit().putString(KEY_HIDDEN_APPS, clean.joinToString(",")).apply()
+    }
+
+    fun toggleHiddenApp(packageName: String): Boolean {
+        val set = getHiddenApps().toMutableSet()
+        val nowHidden = if (packageName in set) {
+            set.remove(packageName)
+            false
+        } else {
+            set.add(packageName)
+            true
+        }
+        setHiddenApps(set)
+        return nowHidden
+    }
+
+    fun isAppHidden(packageName: String): Boolean = packageName in getHiddenApps()
+
+    fun isBlockSystemSettingsEnabled(): Boolean = sp.getBoolean(KEY_BLOCK_SYSTEM_SETTINGS, false)
+
+    fun setBlockSystemSettingsEnabled(enabled: Boolean) {
+        sp.edit().putBoolean(KEY_BLOCK_SYSTEM_SETTINGS, enabled).apply()
+    }
+
+    fun isPackageBlocked(packageName: String): Boolean {
+        if (isAppHidden(packageName)) return true
+        if (isBlockSystemSettingsEnabled() && packageName in SYSTEM_SETTINGS_PACKAGES) return true
+        return false
+    }
+
+    fun hasMasterPassword(): Boolean = !sp.getString(KEY_MASTER_SECRET, null).isNullOrEmpty()
+
+    fun setMasterPassword(rawPassword: String) {
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val derived = pbkdf2(rawPassword, salt)
+        val encoder = Base64.getEncoder()
+        val encoded = "v2:${encoder.encodeToString(salt)}:${encoder.encodeToString(derived)}"
+        sp.edit()
+            .putString(KEY_MASTER_SECRET, encoded)
+            .putInt(KEY_MASTER_FAILS, 0)
+            .putLong(KEY_MASTER_UNTIL_ELAPSED, 0L)
+            .apply()
+    }
+
+    fun clearMasterPassword() {
+        sp.edit()
+            .remove(KEY_MASTER_SECRET)
+            .putInt(KEY_MASTER_FAILS, 0)
+            .putLong(KEY_MASTER_UNTIL_ELAPSED, 0L)
+            .apply()
+    }
+
+    fun verifyMasterPassword(candidate: String): Boolean {
+        val stored = sp.getString(KEY_MASTER_SECRET, null)
+        if (stored.isNullOrEmpty() || !stored.startsWith("v2:")) return false
+        val parts = stored.split(":")
+        if (parts.size != 3) return false
+        return try {
+            val decoder = Base64.getDecoder()
+            val salt = decoder.decode(parts[1])
+            val expected = decoder.decode(parts[2])
+            val actual = pbkdf2(candidate, salt)
+            MessageDigest.isEqual(expected, actual)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun getMasterLockoutRemainingSeconds(): Int {
+        val until = sp.getLong(KEY_MASTER_UNTIL_ELAPSED, 0L)
+        if (until <= 0L) return 0
+        val remMs = until - elapsedRealtimeMs()
+        if (remMs > LOCKOUT_DURATION_MS) {
+            sp.edit().putLong(KEY_MASTER_UNTIL_ELAPSED, 0L).apply()
+            return 0
+        }
+        return if (remMs > 0L) ((remMs + 999L) / 1000L).toInt() else 0
+    }
+
+    fun recordMasterFailure(): Int {
+        val fails = sp.getInt(KEY_MASTER_FAILS, 0) + 1
+        val editor = sp.edit().putInt(KEY_MASTER_FAILS, fails)
+        if (fails >= MAX_LOCK_FAILS) {
+            editor.putLong(KEY_MASTER_UNTIL_ELAPSED, elapsedRealtimeMs() + LOCKOUT_DURATION_MS)
+            editor.putInt(KEY_MASTER_FAILS, 0)
+        }
+        editor.apply()
+        return getMasterLockoutRemainingSeconds()
+    }
+
+    fun clearMasterFailures() {
+        sp.edit()
+            .putInt(KEY_MASTER_FAILS, 0)
+            .putLong(KEY_MASTER_UNTIL_ELAPSED, 0L)
+            .apply()
+    }
+
     fun isLockScreenEnabled(): Boolean = sp.getBoolean(KEY_LOCK_SCREEN, false)
 
     fun setLockScreenEnabled(enabled: Boolean) {
@@ -418,6 +535,19 @@ class Prefs internal constructor(
         private const val KEY_WIDGETS = "widgets"
         private const val KEY_NOTES = "notes"
         private const val KEY_SHOW_ICONS = "show_icons"
+        private const val KEY_FONT_SCALE = "font_scale"
+        private const val KEY_BOLD_TEXT = "bold_text"
+        private const val KEY_HIDDEN_APPS = "hidden_apps"
+        private const val KEY_BLOCK_SYSTEM_SETTINGS = "block_system_settings"
+        private const val KEY_MASTER_SECRET = "master_secret_hash"
+        private const val KEY_MASTER_FAILS = "master_failed_attempts"
+        private const val KEY_MASTER_UNTIL_ELAPSED = "master_lockout_until_elapsed_ms"
+
+        val SYSTEM_SETTINGS_PACKAGES: Set<String> = setOf(
+            "com.android.settings",
+            "com.android.tv.settings",
+            "com.slimbox.tv.settings"
+        )
         private const val KEY_LOCK_SCREEN = "lock_screen_enabled"
         private const val KEY_LOCK_TYPE = "lock_type"
         private const val KEY_LOCK_SECRET = "lock_secret_hash"

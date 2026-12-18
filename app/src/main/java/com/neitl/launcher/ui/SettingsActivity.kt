@@ -107,10 +107,29 @@ class SettingsActivity : Activity() {
         }
         ViewCompat.requestApplyInsets(outerLayout)
 
-        applyThemeAndRender()
-        tabBar.post {
-            if (!tabBar.isInTouchMode) {
-                tabBar.getChildAt(activeTab.ordinal)?.requestFocus()
+        if (prefs.hasMasterPassword() && !intent.getBooleanExtra(EXTRA_MASTER_AUTH_OK, false)) {
+            outerLayout.visibility = View.INVISIBLE
+            MasterPasswordDialog.requireAuth(
+                activity = this,
+                prefs = prefs,
+                title = "Настройки NEITL",
+                onCancelled = { finish() }
+            ) {
+                intent.putExtra(EXTRA_MASTER_AUTH_OK, true)
+                outerLayout.visibility = View.VISIBLE
+                applyThemeAndRender()
+                tabBar.post {
+                    if (!tabBar.isInTouchMode) {
+                        tabBar.getChildAt(activeTab.ordinal)?.requestFocus()
+                    }
+                }
+            }
+        } else {
+            applyThemeAndRender()
+            tabBar.post {
+                if (!tabBar.isInTouchMode) {
+                    tabBar.getChildAt(activeTab.ordinal)?.requestFocus()
+                }
             }
         }
     }
@@ -124,7 +143,7 @@ class SettingsActivity : Activity() {
         super.onResume()
         if (firstResume) {
             firstResume = false
-        } else {
+        } else if (outerLayout.visibility == View.VISIBLE) {
             renderActiveTab()
         }
         val pending = pendingInstallApk
@@ -228,6 +247,7 @@ class SettingsActivity : Activity() {
 
         renderTabBar()
         renderActiveTab()
+        ThemeManager.applyTypography(outerLayout, prefs.getFontScale(), prefs.isBoldText())
     }
 
     private fun renderTabBar() {
@@ -288,6 +308,7 @@ class SettingsActivity : Activity() {
             Tab.SECURITY -> renderSecurityTab()
             Tab.SYSTEM -> renderSystemTab()
         }
+        ThemeManager.applyTypography(outerLayout, prefs.getFontScale(), prefs.isBoldText())
     }
 
     // -------------------------------------------------------------------------
@@ -347,6 +368,58 @@ class SettingsActivity : Activity() {
             row.addView(mark)
             contentContainer.addView(row)
         }
+
+        contentContainer.addView(makeSectionLabel("ШРИФТ И ЧИТАЕМОСТЬ", topPadDp = 14))
+        val fontRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(8)
+            }
+        }
+        val curScale = prefs.getFontScale()
+        val fontScales = listOf(
+            1.0f to "1.0x",
+            1.15f to "1.15x",
+            1.3f to "1.3x",
+            1.5f to "1.5x"
+        )
+        fontScales.forEachIndexed { idx, (scaleVal, labelText) ->
+            val selected = kotlin.math.abs(curScale - scaleVal) < 0.03f
+            val btn = TextView(this).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 11.5f
+                text = if (selected) "[$labelText]" else labelText
+                gravity = Gravity.CENTER
+                minHeight = dp(44)
+                isFocusable = true
+                background = ThemeManager.chipDrawable(theme, density)
+                setTextColor(if (selected) theme.accent else theme.textSecondary)
+                layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                    if (idx < fontScales.lastIndex) marginEnd = dp(6)
+                }
+                ThemeManager.attachPressScale(this)
+                setOnClickListener {
+                    prefs.setFontScale(scaleVal)
+                    renderActiveTab()
+                }
+            }
+            fontRow.addView(btn)
+        }
+        contentContainer.addView(fontRow)
+
+        val boldEnabled = prefs.isBoldText()
+        contentContainer.addView(
+            makeChipAction(
+                text = if (boldEnabled) "[ON]  Жирный шрифт" else "[OFF] Жирный шрифт",
+                textColor = if (boldEnabled) theme.accent else theme.textMuted
+            ) {
+                prefs.setBoldText(!boldEnabled)
+                renderActiveTab()
+            }
+        )
 
         contentContainer.addView(makeSectionLabel("ИНТЕРФЕЙС", topPadDp = 14))
         val showIcons = prefs.showIcons()
@@ -632,7 +705,62 @@ class SettingsActivity : Activity() {
     // TAB 3: ЗАЩИТА (Lock screen + live ●/○ permissions)
     // -------------------------------------------------------------------------
     private fun renderSecurityTab() {
-        contentContainer.addView(makeSectionLabel("ЭКРАН БЛОКИРОВКИ"))
+        contentContainer.addView(makeSectionLabel("РОДИТЕЛЬСКИЙ КОНТРОЛЬ (МАСТЕР-ПАРОЛЬ)"))
+
+        val hasMaster = prefs.hasMasterPassword()
+        contentContainer.addView(
+            makeChipAction(
+                text = if (hasMaster) "[ON]  Мастер-пароль установлен (сменить)" else "[OFF] Задать мастер-пароль",
+                textColor = if (hasMaster) theme.accent else theme.warn
+            ) {
+                if (hasMaster) {
+                    MasterPasswordDialog.requireAuth(this, prefs, title = "Текущий мастер-пароль") {
+                        MasterPasswordDialog.showSetPasswordDialog(this, prefs) { renderActiveTab() }
+                    }
+                } else {
+                    MasterPasswordDialog.showSetPasswordDialog(this, prefs) { renderActiveTab() }
+                }
+            }
+        )
+
+        if (hasMaster) {
+            contentContainer.addView(
+                makeChipAction("[×] Отключить мастер-пароль", theme.danger) {
+                    MasterPasswordDialog.requireAuth(this, prefs, title = "Подтвердите отключение") {
+                        prefs.clearMasterPassword()
+                        Toast.makeText(this, "Мастер-пароль отключён", Toast.LENGTH_SHORT).show()
+                        renderActiveTab()
+                    }
+                }
+            )
+        }
+
+        val blockSettings = prefs.isBlockSystemSettingsEnabled()
+        contentContainer.addView(
+            makeChipAction(
+                text = if (blockSettings) "[ON]  Запретить «Настройки телефона»" else "[OFF] Запретить «Настройки телефона»",
+                textColor = if (blockSettings) theme.accent else theme.textMuted
+            ) {
+                val next = !blockSettings
+                prefs.setBlockSystemSettingsEnabled(next)
+                if (next && !prefs.hasMasterPassword()) {
+                    Toast.makeText(this, "Рекомендуем задать мастер-пароль, чтобы запрет нельзя было снять", Toast.LENGTH_LONG).show()
+                }
+                renderActiveTab()
+            }
+        )
+
+        val hiddenCount = prefs.getHiddenApps().size
+        contentContainer.addView(
+            makeChipAction(
+                text = "[→] Скрытые приложения ($hiddenCount)",
+                textColor = if (hiddenCount > 0) theme.accent else theme.textPrimary
+            ) {
+                showHiddenAppsPicker()
+            }
+        )
+
+        contentContainer.addView(makeSectionLabel("ЭКРАН БЛОКИРОВКИ", topPadDp = 14))
 
         val lockEnabled = prefs.isLockScreenEnabled()
         contentContainer.addView(
@@ -1199,9 +1327,60 @@ class SettingsActivity : Activity() {
         }
     }
 
+    private fun showHiddenAppsPicker() {
+        if (bgExecutor.isShutdown) return
+        Toast.makeText(this, "Загрузка списка приложений...", Toast.LENGTH_SHORT).show()
+        bgExecutor.execute {
+            val pm = packageManager
+            val launcherIntent = Intent(Intent.ACTION_MAIN, null).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            }
+            val leanbackIntent = Intent(Intent.ACTION_MAIN, null).apply {
+                addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
+            }
+            val resolved = pm.queryIntentActivities(launcherIntent, 0) +
+                pm.queryIntentActivities(leanbackIntent, 0)
+            val seen = HashSet<String>()
+            val apps = ArrayList<Pair<String, String>>()
+            for (ri in resolved) {
+                val pkg = ri.activityInfo?.packageName ?: continue
+                if (pkg == packageName || !seen.add(pkg)) continue
+                val label = ri.loadLabel(pm)?.toString()?.trim().orEmpty().ifEmpty { pkg }
+                apps.add(pkg to label)
+            }
+            apps.sortBy { it.second.lowercase(Locale.getDefault()) }
+
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                if (apps.isEmpty()) {
+                    Toast.makeText(this, "Приложения не найдены", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                val hidden = prefs.getHiddenApps().toMutableSet()
+                val labels = apps.map { it.second }.toTypedArray()
+                val checked = apps.map { it.first in hidden }.toBooleanArray()
+
+                AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle("Скрытые приложения")
+                    .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                        val pkg = apps[which].first
+                        if (isChecked) hidden.add(pkg) else hidden.remove(pkg)
+                    }
+                    .setPositiveButton("Сохранить") { _, _ ->
+                        prefs.setHiddenApps(hidden)
+                        Toast.makeText(this, "Скрыто приложений: ${hidden.size}", Toast.LENGTH_SHORT).show()
+                        renderActiveTab()
+                    }
+                    .setNegativeButton("Отмена", null)
+                    .show()
+            }
+        }
+    }
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        const val EXTRA_MASTER_AUTH_OK = "master_auth_ok"
         private const val REQ_CALENDAR = 101
         private const val REQ_POST_NOTIF = 105
         private const val STATE_TAB = "settings_active_tab"

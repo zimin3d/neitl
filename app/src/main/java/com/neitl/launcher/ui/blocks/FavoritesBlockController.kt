@@ -13,6 +13,7 @@ import com.neitl.launcher.data.AppRepository
 import com.neitl.launcher.data.BlockType
 import com.neitl.launcher.data.FolderItem
 import com.neitl.launcher.data.Prefs
+import com.neitl.launcher.ui.ThemeManager
 import java.util.Locale
 
 class FavoritesBlockController(
@@ -122,7 +123,7 @@ class FavoritesBlockController(
         val ctx = ui.activity
         container.removeAllViews()
 
-        val allByPkg = appRepo.getAllApps().associateBy { it.packageName }
+        val allByPkg = appRepo.getVisibleApps(prefs).associateBy { it.packageName }
         val folders = prefs.getFolders()
         val favApps = prefs.getFavorites().mapNotNull { allByPkg[it] }
 
@@ -175,6 +176,7 @@ class FavoritesBlockController(
         if (openFolder != null) {
             container.addView(buildExpandedFolderPanel(openFolder, allByPkg, showIcons, cols))
         }
+        ThemeManager.applyTypography(container, prefs.getFontScale(), prefs.isBoldText())
     }
 
     private fun buildFolderChip(folder: FolderItem, addEndMargin: Boolean): View {

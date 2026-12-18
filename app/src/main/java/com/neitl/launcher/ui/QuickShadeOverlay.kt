@@ -150,6 +150,7 @@ class QuickShadeOverlay(
         isOpen = true
         buildUi()
         refreshContent()
+        ThemeManager.applyTypography(host, prefs.getFontScale(), prefs.isBoldText())
 
         host.visibility = View.VISIBLE
         scrimView?.alpha = 0f
@@ -587,6 +588,10 @@ class QuickShadeOverlay(
                 setTextColor(theme.textSecondary)
                 setOnClickListener {
                     close()
+                    if (prefs.isBlockSystemSettingsEnabled()) {
+                        Toast.makeText(activity, "Настройки телефона заблокированы", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
                     try {
                         activity.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     } catch (_: Exception) {
@@ -720,9 +725,11 @@ class QuickShadeOverlay(
                 }
                 renderToggles()
             } catch (_: Exception) {
-                try {
-                    activity.startActivity(Intent(Settings.ACTION_SOUND_SETTINGS))
-                } catch (_: Exception) {
+                if (!prefs.isBlockSystemSettingsEnabled()) {
+                    try {
+                        activity.startActivity(Intent(Settings.ACTION_SOUND_SETTINGS))
+                    } catch (_: Exception) {
+                    }
                 }
             }
         }
@@ -730,6 +737,10 @@ class QuickShadeOverlay(
 
     private fun toggleAutoRotate() {
         if (!Settings.System.canWrite(activity)) {
+            if (prefs.isBlockSystemSettingsEnabled()) {
+                Toast.makeText(activity, "Настройки телефона заблокированы", Toast.LENGTH_SHORT).show()
+                return
+            }
             close()
             try {
                 activity.startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS))
@@ -757,6 +768,10 @@ class QuickShadeOverlay(
     }
 
     private fun openWifiPanel() {
+        if (prefs.isBlockSystemSettingsEnabled()) {
+            Toast.makeText(activity, "Настройки телефона заблокированы", Toast.LENGTH_SHORT).show()
+            return
+        }
         close()
         val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             Intent(Settings.Panel.ACTION_WIFI)
@@ -774,6 +789,10 @@ class QuickShadeOverlay(
     }
 
     private fun openBluetoothSettings() {
+        if (prefs.isBlockSystemSettingsEnabled()) {
+            Toast.makeText(activity, "Настройки телефона заблокированы", Toast.LENGTH_SHORT).show()
+            return
+        }
         close()
         try {
             activity.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
@@ -782,6 +801,10 @@ class QuickShadeOverlay(
     }
 
     private fun openWriteSettingsPermission() {
+        if (prefs.isBlockSystemSettingsEnabled()) {
+            Toast.makeText(activity, "Настройки телефона заблокированы", Toast.LENGTH_SHORT).show()
+            return
+        }
         close()
         try {
             activity.startActivity(

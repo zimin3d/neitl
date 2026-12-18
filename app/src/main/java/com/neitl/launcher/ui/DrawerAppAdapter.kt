@@ -19,11 +19,21 @@ class DrawerAppAdapter(
     private var items: List<AppItem> = emptyList()
     private var favorites: Set<String> = emptySet()
     private var showIcons: Boolean = true
+    private var fontScale: Float = 1.0f
+    private var boldText: Boolean = false
     private var theme: ThemePalette = ThemeManager.palette(ThemeId.OLED)
 
     fun applyTheme(palette: ThemePalette) {
         if (theme.id != palette.id) {
             theme = palette
+            notifyDataSetChanged()
+        }
+    }
+
+    fun applyTypography(scale: Float, bold: Boolean) {
+        if (fontScale != scale || boldText != bold) {
+            fontScale = scale
+            boldText = bold
             notifyDataSetChanged()
         }
     }
@@ -56,6 +66,7 @@ class DrawerAppAdapter(
         holder.label.setTextColor(theme.textPrimary)
         holder.star.setTextColor(theme.textSecondary)
         holder.star.visibility = if (app.packageName in favorites) View.VISIBLE else View.GONE
+        ThemeManager.applyTypography(holder.itemView, fontScale, boldText)
         holder.itemView.setOnClickListener { onClick(app) }
         holder.itemView.setOnLongClickListener {
             onLongClick(app)

@@ -15,7 +15,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.ContactsContract
 import android.provider.Settings
 import android.telecom.TelecomManager
 import android.text.Editable
@@ -62,6 +61,7 @@ class DialerActivity : Activity() {
     private var recentCalls: List<CallLogEntry> = emptyList()
     private var pendingCallNumber: String? = null
     private var callPermAskedOnce = false
+    private var pendingWriteAction: (() -> Unit)? = null
 
     // Tab chrome
     private lateinit var rootLayout: LinearLayout
@@ -79,7 +79,9 @@ class DialerActivity : Activity() {
 
     // Contacts pane views
     private lateinit var contactsPermBtn: TextView
+    private lateinit var contactsToolbarRow: LinearLayout
     private lateinit var contactsSearchBox: LinearLayout
+    private lateinit var contactsAddBtn: TextView
     private lateinit var contactsSearchInput: EditText
     private lateinit var contactsSearchClear: TextView
     private lateinit var contactsCountView: TextView
@@ -107,6 +109,7 @@ class DialerActivity : Activity() {
         }
 
         buildUi()
+        ThemeManager.applyTypography(rootLayout, prefs.getFontScale(), prefs.isBoldText())
         setContentView(rootLayout)
 
         ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { _, insets ->
@@ -173,6 +176,16 @@ class DialerActivity : Activity() {
         val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
         when (requestCode) {
             REQ_CONTACTS, REQ_CALL_LOG -> reloadDataAsync()
+            REQ_WRITE_CONTACTS -> {
+                val action = pendingWriteAction
+                pendingWriteAction = null
+                reloadDataAsync()
+                if (contactsProvider.hasWriteContactsPermission()) {
+                    action?.invoke()
+                } else {
+                    Toast.makeText(this, "Нет разрешения на изменение контактов", Toast.LENGTH_SHORT).show()
+                }
+            }
             REQ_CALL_PHONE -> {
                 val number = pendingCallNumber
                 pendingCallNumber = null
@@ -609,18 +622,7 @@ class DialerActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, btnH, 1f)
             ThemeManager.attachPressScale(this)
             setOnClickListener {
-                val intent = Intent(ContactsContract.Intents.Insert.ACTION).apply {
-                    type = ContactsContract.RawContacts.CONTENT_TYPE
-                    val num = dialBuffer.toString().trim()
-                    if (num.isNotEmpty()) {
-                        putExtra(ContactsContract.Intents.Insert.PHONE, num)
-                    }
-                }
-                try {
-                    startActivity(intent)
-                } catch (_: Exception) {
-                    Toast.makeText(this@DialerActivity, "Не найдено приложение контактов", Toast.LENGTH_SHORT).show()
-                }
+                showAddContactDialog(prefillNumber = dialBuffer.toString().trim())
             }
         }
 
@@ -652,24 +654,30 @@ class DialerActivity : Activity() {
             setOnClickListener {
                 ActivityCompat.requestPermissions(
                     this@DialerActivity,
-                    arrayOf(Manifest.permission.READ_CONTACTS),
+                    arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS),
                     REQ_CONTACTS
                 )
             }
         }
         pane.addView(contactsPermBtn)
 
+        contactsToolbarRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(6)
+            }
+        }
+
         contactsSearchBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = inputBg()
             setPadding(dp(10), 0, dp(4), 0)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(42)
-            ).apply {
-                bottomMargin = dp(6)
-            }
+            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f)
         }
         val prompt = TextView(this).apply {
             typeface = Typeface.MONOSPACE
@@ -719,7 +727,32 @@ class DialerActivity : Activity() {
         contactsSearchBox.addView(contactsSearchInput)
         contactsSearchBox.addView(contactsSearchClear)
         contactsSearchBox.addView(contactsCountView)
-        pane.addView(contactsSearchBox)
+
+        val compactW = resources.configuration.screenWidthDp <= 360
+        contactsAddBtn = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = if (compactW) 13f else 11.5f
+            text = if (compactW) "[+]" else "[+ КОНТАКТ]"
+            contentDescription = "Добавить контакт"
+            gravity = Gravity.CENTER
+            minWidth = dp(48)
+            minHeight = dp(44)
+            setPadding(dp(10), 0, dp(10), 0)
+            background = chipBg()
+            setTextColor(theme.accent)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(44)
+            ).apply {
+                marginStart = dp(6)
+            }
+            ThemeManager.attachPressScale(this)
+            setOnClickListener { showAddContactDialog() }
+        }
+
+        contactsToolbarRow.addView(contactsSearchBox)
+        contactsToolbarRow.addView(contactsAddBtn)
+        pane.addView(contactsToolbarRow)
 
         contactsEmptyView = TextView(this).apply {
             typeface = Typeface.MONOSPACE
@@ -841,7 +874,7 @@ class DialerActivity : Activity() {
         val hasCalls = contactsProvider.hasCallLogPermission()
 
         contactsPermBtn.visibility = if (hasContacts) View.GONE else View.VISIBLE
-        contactsSearchBox.visibility = if (hasContacts) View.VISIBLE else View.GONE
+        contactsToolbarRow.visibility = if (hasContacts) View.VISIBLE else View.GONE
         contactsRecycler.visibility = if (hasContacts) View.VISIBLE else View.GONE
         if (!hasContacts) contactsEmptyView.visibility = View.GONE
 
@@ -936,12 +969,15 @@ class DialerActivity : Activity() {
     }
 
     private fun showContactActions(contact: ContactEntry) {
+        val starLabel = if (contact.starred) "Убрать из избранного" else "В избранное ★"
         val options = arrayOf(
             "Позвонить",
             "В набор",
             "SMS",
             "Копировать номер",
-            "Открыть контакт"
+            "Редактировать",
+            starLabel,
+            "Удалить контакт"
         )
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("${contact.name} (${PhoneUtils.formatNumber(contact.normalizedNumber)})")
@@ -951,7 +987,9 @@ class DialerActivity : Activity() {
                     1 -> putInDialer(contact.normalizedNumber)
                     2 -> openSms(contact.normalizedNumber)
                     3 -> copyNumber(contact.normalizedNumber)
-                    4 -> openSystemContact(contact)
+                    4 -> showEditContactDialog(contact)
+                    5 -> toggleContactStar(contact)
+                    6 -> confirmDeleteContact(contact)
                 }
             }
             .show()
@@ -963,6 +1001,7 @@ class DialerActivity : Activity() {
             "Позвонить",
             "В набор",
             "SMS",
+            "Сохранить в контакты",
             "Копировать номер"
         )
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -972,10 +1011,164 @@ class DialerActivity : Activity() {
                     0 -> initiateCall(entry.number)
                     1 -> putInDialer(entry.number)
                     2 -> openSms(entry.number)
-                    3 -> copyNumber(entry.number)
+                    3 -> showAddContactDialog(
+                        prefillNumber = entry.number,
+                        prefillName = entry.cachedName
+                    )
+                    4 -> copyNumber(entry.number)
                 }
             }
             .show()
+    }
+
+    private fun ensureWriteContactsPermission(onGranted: () -> Unit) {
+        if (contactsProvider.hasWriteContactsPermission()) {
+            onGranted()
+            return
+        }
+        pendingWriteAction = onGranted
+        ActivityCompat.requestPermissions(
+            this,
+            arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS),
+            REQ_WRITE_CONTACTS
+        )
+    }
+
+    private fun showAddContactDialog(prefillNumber: String = "", prefillName: String = "") {
+        ensureWriteContactsPermission {
+            showContactEditorDialog(
+                title = "Новый контакт",
+                initialName = prefillName,
+                initialNumber = prefillNumber,
+                positiveLabel = "Сохранить"
+            ) { name, phone ->
+                if (bgExecutor.isShutdown) return@showContactEditorDialog
+                bgExecutor.execute {
+                    val ok = contactsProvider.addContact(name, phone)
+                    mainHandler.post {
+                        if (isFinishing || isDestroyed) return@post
+                        if (ok) {
+                            Toast.makeText(this, "Контакт сохранён", Toast.LENGTH_SHORT).show()
+                            reloadDataAsync()
+                        } else {
+                            Toast.makeText(this, "Не удалось сохранить контакт", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showEditContactDialog(contact: ContactEntry) {
+        ensureWriteContactsPermission {
+            showContactEditorDialog(
+                title = "Редактировать контакт",
+                initialName = contact.name,
+                initialNumber = contact.number.ifBlank { contact.normalizedNumber },
+                positiveLabel = "Сохранить"
+            ) { newName, newPhone ->
+                if (bgExecutor.isShutdown) return@showContactEditorDialog
+                bgExecutor.execute {
+                    val ok = contactsProvider.updateContact(contact.id, contact.number, newName, newPhone)
+                    mainHandler.post {
+                        if (isFinishing || isDestroyed) return@post
+                        if (ok) {
+                            Toast.makeText(this, "Контакт обновлён", Toast.LENGTH_SHORT).show()
+                            reloadDataAsync()
+                        } else {
+                            Toast.makeText(this, "Не удалось обновить контакт", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showContactEditorDialog(
+        title: String,
+        initialName: String,
+        initialNumber: String,
+        positiveLabel: String,
+        onSave: (name: String, phone: String) -> Unit
+    ) {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(4))
+        }
+        val nameInput = EditText(this).apply {
+            hint = "Имя"
+            setText(initialName)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            typeface = Typeface.MONOSPACE
+            setSingleLine(true)
+        }
+        val phoneInput = EditText(this).apply {
+            hint = "Номер телефона"
+            setText(initialNumber)
+            inputType = InputType.TYPE_CLASS_PHONE
+            typeface = Typeface.MONOSPACE
+            setSingleLine(true)
+        }
+        container.addView(nameInput)
+        container.addView(phoneInput)
+
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(title)
+            .setView(container)
+            .setPositiveButton(positiveLabel) { _, _ ->
+                val name = nameInput.text?.toString()?.trim().orEmpty()
+                val phone = phoneInput.text?.toString()?.trim().orEmpty()
+                when {
+                    name.isEmpty() -> Toast.makeText(this, "Введите имя", Toast.LENGTH_SHORT).show()
+                    phone.isEmpty() -> Toast.makeText(this, "Введите номер", Toast.LENGTH_SHORT).show()
+                    else -> onSave(name, phone)
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun toggleContactStar(contact: ContactEntry) {
+        ensureWriteContactsPermission {
+            if (bgExecutor.isShutdown) return@ensureWriteContactsPermission
+            val nextStar = !contact.starred
+            bgExecutor.execute {
+                val ok = contactsProvider.setStarred(contact.id, nextStar)
+                mainHandler.post {
+                    if (isFinishing || isDestroyed) return@post
+                    if (ok) {
+                        reloadDataAsync()
+                    } else {
+                        Toast.makeText(this, "Не удалось обновить избранное", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun confirmDeleteContact(contact: ContactEntry) {
+        ensureWriteContactsPermission {
+            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Удалить контакт?")
+                .setMessage("${contact.name} (${PhoneUtils.formatNumber(contact.normalizedNumber)})")
+                .setPositiveButton("Удалить") { _, _ ->
+                    if (bgExecutor.isShutdown) return@setPositiveButton
+                    bgExecutor.execute {
+                        val ok = contactsProvider.deleteContact(contact.id)
+                        mainHandler.post {
+                            if (isFinishing || isDestroyed) return@post
+                            if (ok) {
+                                Toast.makeText(this, "Контакт удалён", Toast.LENGTH_SHORT).show()
+                                reloadDataAsync()
+                            } else {
+                                Toast.makeText(this, "Не удалось удалить контакт", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
+                .setNegativeButton("Отмена", null)
+                .show()
+        }
     }
 
     private fun putInDialer(number: String) {
@@ -1052,18 +1245,6 @@ class DialerActivity : Activity() {
         Toast.makeText(this, "${getString(R.string.copied_to_clipboard)}: $number", Toast.LENGTH_SHORT).show()
     }
 
-    private fun openSystemContact(contact: ContactEntry) {
-        val uri = if (contact.lookupKey.isNotEmpty()) {
-            ContactsContract.Contacts.getLookupUri(contact.id, contact.lookupKey)
-        } else {
-            Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_URI, contact.id.toString())
-        }
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, uri))
-        } catch (_: Exception) {
-        }
-    }
-
     private fun makeDivider(): View = View(this).apply {
         setBackgroundColor(theme.border)
         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
@@ -1134,6 +1315,7 @@ class DialerActivity : Activity() {
             holder.name.text = item.name
             holder.number.text = PhoneUtils.formatNumber(item.normalizedNumber)
             holder.itemView.setOnClickListener { onClick(item) }
+            ThemeManager.applyTypography(holder.itemView, prefs.getFontScale(), prefs.isBoldText())
         }
 
         override fun getItemCount(): Int = items.size
@@ -1221,6 +1403,7 @@ class DialerActivity : Activity() {
             val subPrefix = if (item.cachedName.isNotEmpty() && formattedNum.isNotEmpty()) "$formattedNum · " else ""
             holder.meta.text = "$subPrefix$relTime · $durText"
             holder.itemView.setOnClickListener { onClick(item) }
+            ThemeManager.applyTypography(holder.itemView, prefs.getFontScale(), prefs.isBoldText())
         }
 
         override fun getItemCount(): Int = items.size
@@ -1237,6 +1420,7 @@ class DialerActivity : Activity() {
         private const val REQ_CONTACTS = 201
         private const val REQ_CALL_LOG = 202
         private const val REQ_CALL_PHONE = 203
+        private const val REQ_WRITE_CONTACTS = 204
         private const val STATE_DIAL_BUFFER = "dial_buffer"
         private const val STATE_ACTIVE_TAB = "active_tab"
     }

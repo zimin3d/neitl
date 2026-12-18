@@ -265,7 +265,17 @@ class InfoBlocksController(
         }
 
         val btnSettings = ui.makeIconChipButton(R.drawable.ic_settings, "Настройки", chipSizeDp) {
-            ctx.startActivity(Intent(ctx, SettingsActivity::class.java))
+            com.neitl.launcher.ui.MasterPasswordDialog.requireAuth(
+                activity = ctx,
+                prefs = ui.prefs,
+                title = "Настройки NEITL"
+            ) {
+                ctx.startActivity(
+                    Intent(ctx, SettingsActivity::class.java).apply {
+                        putExtra(SettingsActivity.EXTRA_MASTER_AUTH_OK, true)
+                    }
+                )
+            }
         }
 
         val hasTelephony = ctx.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TELEPHONY)

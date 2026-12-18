@@ -113,6 +113,9 @@ class AppRepository(context: Context) {
 
     fun getAllApps(): List<AppItem> = cachedApps
 
+    fun getVisibleApps(prefs: Prefs): List<AppItem> =
+        cachedApps.filter { !prefs.isPackageBlocked(it.packageName) }
+
     fun reload() {
         if (workerPool.isShutdown) return
         try {
@@ -148,7 +151,7 @@ class AppRepository(context: Context) {
     }
 
     fun search(query: String, prefs: Prefs, limit: Int = 8): List<AppItem> =
-        filterAndRank(cachedApps, query, prefs::getLaunchCount, limit)
+        filterAndRank(getVisibleApps(prefs), query, prefs::getLaunchCount, limit)
 
     fun seedDefaultFavorites(prefs: Prefs): List<String> {
         val apps = cachedApps
@@ -180,6 +183,7 @@ class AppRepository(context: Context) {
     }
 
     fun launch(packageName: String, prefs: Prefs): Boolean {
+        if (prefs.isPackageBlocked(packageName)) return false
         val pm = appContext.packageManager
         val intent = pm.getLaunchIntentForPackage(packageName)
             ?: pm.getLeanbackLaunchIntentForPackage(packageName)
@@ -200,7 +204,8 @@ class AppRepository(context: Context) {
         }
     }
 
-    fun openAppInfo(packageName: String) {
+    fun openAppInfo(packageName: String, prefs: Prefs? = null) {
+        if (prefs?.isBlockSystemSettingsEnabled() == true) return
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
             data = Uri.fromParts("package", packageName, null)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -211,7 +216,8 @@ class AppRepository(context: Context) {
         }
     }
 
-    fun uninstall(packageName: String) {
+    fun uninstall(packageName: String, prefs: Prefs? = null) {
+        if (prefs?.isBlockSystemSettingsEnabled() == true) return
         val intent = Intent(Intent.ACTION_DELETE).apply {
             data = Uri.fromParts("package", packageName, null)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

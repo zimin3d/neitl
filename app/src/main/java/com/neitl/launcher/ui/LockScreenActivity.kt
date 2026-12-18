@@ -111,6 +111,7 @@ class LockScreenActivity : Activity() {
         mediaProvider = MediaProvider(this) { state -> renderMedia(state) }
 
         buildUi()
+        ThemeManager.applyTypography(rootView, prefs.getFontScale(), prefs.isBoldText())
         setContentView(rootView)
 
         applyRootPadding(0, 0, 0, 0)
