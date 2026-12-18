@@ -39,6 +39,8 @@ class AppRepository(context: Context) {
 
     @Volatile
     private var cachedApps: List<AppItem> = emptyList()
+    @Volatile
+    private var cachedOtherLaunchers: Set<String> = emptySet()
     private var receiverRegistered = false
 
     private val pkgReceiver = object : BroadcastReceiver() {
@@ -113,8 +115,10 @@ class AppRepository(context: Context) {
 
     fun getAllApps(): List<AppItem> = cachedApps
 
+    fun getOtherHomeLaunchers(): Set<String> = cachedOtherLaunchers
+
     fun getVisibleApps(prefs: Prefs): List<AppItem> =
-        cachedApps.filter { !prefs.isPackageBlocked(it.packageName) }
+        cachedApps.filter { !prefs.isPackageBlocked(it.packageName, cachedOtherLaunchers) }
 
     fun reload() {
         if (workerPool.isShutdown) return
@@ -141,6 +145,14 @@ class AppRepository(context: Context) {
                     }
                 }
                 list.sortBy { it.labelLower }
+                val homeIntent = Intent(Intent.ACTION_MAIN, null).apply {
+                    addCategory(Intent.CATEGORY_HOME)
+                }
+                val otherHomes = pm.queryIntentActivities(homeIntent, 0)
+                    .mapNotNull { it.activityInfo?.packageName }
+                    .filter { it != myPkg && it != "com.android.settings" }
+                    .toSet()
+                cachedOtherLaunchers = otherHomes
                 cachedApps = list
                 mainHandler.post {
                     listeners.forEach { it() }
@@ -183,7 +195,7 @@ class AppRepository(context: Context) {
     }
 
     fun launch(packageName: String, prefs: Prefs): Boolean {
-        if (prefs.isPackageBlocked(packageName)) return false
+        if (prefs.isPackageBlocked(packageName, cachedOtherLaunchers)) return false
         val pm = appContext.packageManager
         val intent = pm.getLaunchIntentForPackage(packageName)
             ?: pm.getLeanbackLaunchIntentForPackage(packageName)
@@ -194,6 +206,8 @@ class AppRepository(context: Context) {
             packageName == AppUpdater.CLOCK_PACKAGE
         ) {
             intent.putExtra(EXTRA_THEME, prefs.getThemeId().id)
+            intent.putExtra(EXTRA_FONT_SCALE, prefs.getFontScale())
+            intent.putExtra(EXTRA_BOLD_TEXT, prefs.isBoldText())
         }
         return try {
             appContext.startActivity(intent)
@@ -279,6 +293,8 @@ class AppRepository(context: Context) {
 
     companion object {
         const val EXTRA_THEME = "com.neitl.EXTRA_THEME"
+        const val EXTRA_FONT_SCALE = "com.neitl.EXTRA_FONT_SCALE"
+        const val EXTRA_BOLD_TEXT = "com.neitl.EXTRA_BOLD_TEXT"
         private const val LOW_RAM_THRESHOLD_BYTES = 1_500_000_000L
 
         private fun detectLowRam(context: Context): Boolean {

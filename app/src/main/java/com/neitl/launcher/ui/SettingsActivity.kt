@@ -171,6 +171,62 @@ class SettingsActivity : Activity() {
         }
     }
 
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        when (requestCode) {
+            REQ_EXPORT_SETTINGS -> {
+                if (bgExecutor.isShutdown) return
+                val json = prefs.exportSettingsJson()
+                bgExecutor.execute {
+                    val ok = try {
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(json.toByteArray(Charsets.UTF_8))
+                            out.flush()
+                            true
+                        } ?: false
+                    } catch (_: Exception) {
+                        false
+                    }
+                    mainHandler.post {
+                        if (isFinishing || isDestroyed) return@post
+                        Toast.makeText(
+                            this,
+                            if (ok) "Настройки сохранены в файл" else "Не удалось сохранить файл",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
+            REQ_IMPORT_SETTINGS -> {
+                if (bgExecutor.isShutdown) return
+                bgExecutor.execute {
+                    val raw = try {
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            val bytes = input.readBytes()
+                            if (bytes.size > 512 * 1024) null else bytes.toString(Charsets.UTF_8)
+                        }
+                    } catch (_: Exception) {
+                        null
+                    }
+                    val ok = raw != null && prefs.importSettingsJson(raw)
+                    mainHandler.post {
+                        if (isFinishing || isDestroyed) return@post
+                        if (ok) {
+                            Toast.makeText(this, "Настройки успешно восстановлены", Toast.LENGTH_SHORT).show()
+                            applyThemeAndRender()
+                        } else {
+                            Toast.makeText(this, "Неверный или повреждённый файл бэкапа", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun isTwoPaneLandscape(): Boolean =
         resources.configuration.screenWidthDp >= 900
 
@@ -750,13 +806,111 @@ class SettingsActivity : Activity() {
             }
         )
 
+        val whitelistOn = prefs.isWhitelistModeEnabled()
+        contentContainer.addView(
+            makeChipAction(
+                text = if (whitelistOn) "[ON]  Режим «Только разрешённые» (белый список)" else "[OFF] Режим «Только разрешённые» (белый список)",
+                textColor = if (whitelistOn) theme.accent else theme.textMuted
+            ) {
+                val next = !whitelistOn
+                if (next && prefs.getAllowedApps().isEmpty()) {
+                    prefs.setWhitelistModeEnabled(true)
+                    showMultiAppsPicker(
+                        title = "Разрешённые приложения",
+                        initialSelected = prefs.getAllowedApps()
+                    ) { selected ->
+                        prefs.setAllowedApps(selected)
+                        Toast.makeText(this, "Разрешено приложений: ${selected.size}", Toast.LENGTH_SHORT).show()
+                        renderActiveTab()
+                    }
+                } else {
+                    prefs.setWhitelistModeEnabled(next)
+                    renderActiveTab()
+                }
+            }
+        )
+
+        val allowedCount = prefs.getAllowedApps().size
+        contentContainer.addView(
+            makeChipAction(
+                text = "[→] Разрешённые приложения ($allowedCount)",
+                textColor = if (whitelistOn) theme.accent else theme.textPrimary
+            ) {
+                showMultiAppsPicker(
+                    title = "Разрешённые приложения",
+                    initialSelected = prefs.getAllowedApps()
+                ) { selected ->
+                    prefs.setAllowedApps(selected)
+                    Toast.makeText(this, "Разрешено приложений: ${selected.size}", Toast.LENGTH_SHORT).show()
+                    renderActiveTab()
+                }
+            }
+        )
+
+        val quietOn = prefs.isQuietHoursEnabled()
+        val quietNow = prefs.isQuietHoursActiveNow()
+        val quietStateTag = if (quietNow) " • СЕЙЧАС" else ""
+        contentContainer.addView(
+            makeChipAction(
+                text = if (quietOn) "[ON]  «Тихий час» (${prefs.formatQuietHoursRange()}$quietStateTag)" else "[OFF] «Тихий час» (${prefs.formatQuietHoursRange()})",
+                textColor = if (quietNow) theme.warn else if (quietOn) theme.accent else theme.textMuted
+            ) {
+                val next = !quietOn
+                prefs.setQuietHoursEnabled(next)
+                if (next && prefs.getQuietHoursAllowedApps().isEmpty()) {
+                    val defaults = buildSet {
+                        add(AppUpdater.PHONE_PACKAGE)
+                        add(AppUpdater.SMS_PACKAGE)
+                        add(AppUpdater.CLOCK_PACKAGE)
+                    }.filter { AppUpdater.getInstalledVersion(this, it) != null }.toSet()
+                    if (defaults.isNotEmpty()) {
+                        prefs.setQuietHoursAllowedApps(defaults)
+                    }
+                }
+                renderActiveTab()
+            }
+        )
+
+        contentContainer.addView(
+            makeChipAction(
+                text = "[→] Время «Тихого часа»: ${prefs.formatQuietHoursRange()}",
+                textColor = theme.textPrimary
+            ) {
+                showQuietHoursTimePicker()
+            }
+        )
+
+        val quietAppsCount = prefs.getQuietHoursAllowedApps().size
+        contentContainer.addView(
+            makeChipAction(
+                text = "[→] Приложения в «Тихий час» ($quietAppsCount)",
+                textColor = if (quietOn) theme.accent else theme.textPrimary
+            ) {
+                showMultiAppsPicker(
+                    title = "Приложения в «Тихий час»",
+                    initialSelected = prefs.getQuietHoursAllowedApps()
+                ) { selected ->
+                    prefs.setQuietHoursAllowedApps(selected)
+                    Toast.makeText(this, "Доступно в «Тихий час»: ${selected.size}", Toast.LENGTH_SHORT).show()
+                    renderActiveTab()
+                }
+            }
+        )
+
         val hiddenCount = prefs.getHiddenApps().size
         contentContainer.addView(
             makeChipAction(
                 text = "[→] Скрытые приложения ($hiddenCount)",
                 textColor = if (hiddenCount > 0) theme.accent else theme.textPrimary
             ) {
-                showHiddenAppsPicker()
+                showMultiAppsPicker(
+                    title = "Скрытые приложения",
+                    initialSelected = prefs.getHiddenApps()
+                ) { selected ->
+                    prefs.setHiddenApps(selected)
+                    Toast.makeText(this, "Скрыто приложений: ${selected.size}", Toast.LENGTH_SHORT).show()
+                    renderActiveTab()
+                }
             }
         )
 
@@ -993,6 +1147,38 @@ class SettingsActivity : Activity() {
             }
             contentContainer.addView(banner)
         }
+
+        contentContainer.addView(makeSectionLabel("РЕЗЕРВНАЯ КОПИЯ НАСТРОЕК", topPadDp = 14))
+        contentContainer.addView(
+            makeChipAction("[→] Экспорт настроек в файл (JSON)", theme.textPrimary) {
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_TITLE, "neitl-settings.json")
+                }
+                try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, REQ_EXPORT_SETTINGS)
+                } catch (_: Exception) {
+                    Toast.makeText(this, "Не удалось открыть файловый менеджер", Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+        contentContainer.addView(
+            makeChipAction("[→] Импорт настроек из файла (JSON)", theme.textPrimary) {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain"))
+                }
+                try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, REQ_IMPORT_SETTINGS)
+                } catch (_: Exception) {
+                    Toast.makeText(this, "Не удалось открыть файловый менеджер", Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
 
         contentContainer.addView(makeSectionLabel("ПРИЛОЖЕНИЯ ПО УМОЛЧАНИЮ", topPadDp = 14))
         contentContainer.addView(
@@ -1327,7 +1513,37 @@ class SettingsActivity : Activity() {
         }
     }
 
-    private fun showHiddenAppsPicker() {
+    private fun showQuietHoursTimePicker() {
+        val hours = Array(24) { String.format("%02d:00", it) }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Начало «Тихого часа»")
+            .setSingleChoiceItems(hours, prefs.getQuietHoursStart()) { startDlg, startHour ->
+                startDlg.dismiss()
+                AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle("Конец «Тихого часа» (начало ${hours[startHour]})")
+                    .setSingleChoiceItems(hours, prefs.getQuietHoursEnd()) { endDlg, endHour ->
+                        endDlg.dismiss()
+                        prefs.setQuietHoursStart(startHour)
+                        prefs.setQuietHoursEnd(endHour)
+                        Toast.makeText(
+                            this,
+                            "Тихий час: ${prefs.formatQuietHoursRange()}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        renderActiveTab()
+                    }
+                    .setNegativeButton("Отмена", null)
+                    .show()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun showMultiAppsPicker(
+        title: String,
+        initialSelected: Set<String>,
+        onSaved: (Set<String>) -> Unit
+    ) {
         if (bgExecutor.isShutdown) return
         Toast.makeText(this, "Загрузка списка приложений...", Toast.LENGTH_SHORT).show()
         bgExecutor.execute {
@@ -1356,20 +1572,18 @@ class SettingsActivity : Activity() {
                     Toast.makeText(this, "Приложения не найдены", Toast.LENGTH_SHORT).show()
                     return@post
                 }
-                val hidden = prefs.getHiddenApps().toMutableSet()
+                val selected = initialSelected.toMutableSet()
                 val labels = apps.map { it.second }.toTypedArray()
-                val checked = apps.map { it.first in hidden }.toBooleanArray()
+                val checked = apps.map { it.first in selected }.toBooleanArray()
 
                 AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                    .setTitle("Скрытые приложения")
+                    .setTitle(title)
                     .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
                         val pkg = apps[which].first
-                        if (isChecked) hidden.add(pkg) else hidden.remove(pkg)
+                        if (isChecked) selected.add(pkg) else selected.remove(pkg)
                     }
                     .setPositiveButton("Сохранить") { _, _ ->
-                        prefs.setHiddenApps(hidden)
-                        Toast.makeText(this, "Скрыто приложений: ${hidden.size}", Toast.LENGTH_SHORT).show()
-                        renderActiveTab()
+                        onSaved(selected)
                     }
                     .setNegativeButton("Отмена", null)
                     .show()
@@ -1383,6 +1597,8 @@ class SettingsActivity : Activity() {
         const val EXTRA_MASTER_AUTH_OK = "master_auth_ok"
         private const val REQ_CALENDAR = 101
         private const val REQ_POST_NOTIF = 105
+        private const val REQ_EXPORT_SETTINGS = 107
+        private const val REQ_IMPORT_SETTINGS = 108
         private const val STATE_TAB = "settings_active_tab"
     }
 }

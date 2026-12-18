@@ -6,6 +6,7 @@ enum class BlockType(val id: String, val label: String, val shortLabel: String) 
     HEADER("header", "Часы, дата и батарея", "Часы и батарея"),
     SEARCH("search", "Поиск и калькулятор", "Поиск"),
     FAVORITES("favorites", "Избранные приложения", "Избранное"),
+    SPEED_DIAL("speed_dial", "Быстрые контакты", "Быстрый звонок"),
     MEDIA("media", "Управление музыкой", "Музыка"),
     NOTIFICATIONS("notifications", "Лента уведомлений", "Уведомления"),
     NOTES("notes", "Заметки / список дел", "Заметки"),
@@ -51,6 +52,12 @@ data class NoteItem(
     val id: Long,
     val text: String,
     val done: Boolean = false
+)
+
+data class SpeedDialEntry(
+    val id: Long,
+    val name: String,
+    val number: String
 )
 
 data class NotifItem(

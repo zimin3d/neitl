@@ -31,9 +31,9 @@ android {
         applicationId = "com.neitl.launcher"
         minSdk = 26
         targetSdk = 34
-        val minVersionCode = 32
+        val minVersionCode = 33
         versionCode = maxOf(System.getenv("VERSION_CODE")?.toIntOrNull() ?: minVersionCode, minVersionCode)
-        versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.6.0"
+        versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.7.0"
     }
 
     signingConfigs {

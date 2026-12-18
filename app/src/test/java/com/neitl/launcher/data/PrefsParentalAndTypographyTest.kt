@@ -88,4 +88,102 @@ class PrefsParentalAndTypographyTest {
         assertFalse(prefs.toggleHiddenApp("com.roblox.client"))
         assertFalse(prefs.isPackageBlocked("com.roblox.client"))
     }
+
+    @Test
+    fun whitelistModeBlocksEverythingExceptAllowedAndOtherLaunchers() {
+        val prefs = Prefs(InMemorySharedPreferences(), { 1000L }, { 14 })
+        val otherLaunchers = setOf("com.DDU.launcher")
+
+        prefs.setAllowedApps(setOf("com.neitl.phone", "com.neitl.sms", "com.android.settings"))
+        prefs.setWhitelistModeEnabled(true)
+
+        assertFalse(prefs.isPackageBlocked("com.neitl.phone", otherLaunchers))
+        assertFalse(prefs.isPackageBlocked("com.neitl.sms", otherLaunchers))
+        assertTrue(prefs.isPackageBlocked("com.roblox.client", otherLaunchers))
+        assertTrue(prefs.isPackageBlocked("com.DDU.launcher", otherLaunchers))
+
+        prefs.setBlockSystemSettingsEnabled(true)
+        assertTrue(prefs.isPackageBlocked("com.android.settings", otherLaunchers))
+    }
+
+    @Test
+    fun quietHoursOvernightAndDaytimeScheduleWork() {
+        var hour = 22
+        val prefs = Prefs(InMemorySharedPreferences(), { 1000L }, { hour })
+        prefs.setQuietHoursStart(21)
+        prefs.setQuietHoursEnd(7)
+        prefs.setQuietHoursAllowedApps(setOf("com.neitl.phone", "com.neitl.clock"))
+        prefs.setQuietHoursEnabled(true)
+
+        // 22:00 -> inside 21:00..07:00
+        assertTrue(prefs.isQuietHoursActiveNow())
+        assertFalse(prefs.isPackageBlocked("com.neitl.phone"))
+        assertTrue(prefs.isPackageBlocked("com.youtube.app"))
+
+        // 06:00 -> still inside
+        hour = 6
+        assertTrue(prefs.isQuietHoursActiveNow())
+        assertTrue(prefs.isPackageBlocked("com.youtube.app"))
+
+        // 07:00 -> outside
+        hour = 7
+        assertFalse(prefs.isQuietHoursActiveNow())
+        assertFalse(prefs.isPackageBlocked("com.youtube.app"))
+
+        // Daytime range 13:00..15:00
+        prefs.setQuietHoursStart(13)
+        prefs.setQuietHoursEnd(15)
+        hour = 14
+        assertTrue(prefs.isQuietHoursActiveNow())
+        hour = 15
+        assertFalse(prefs.isQuietHoursActiveNow())
+    }
+
+    @Test
+    fun speedDialContactsPersistAndCapAtMax() {
+        val prefs = Prefs(InMemorySharedPreferences(), { 1000L }, { 12 })
+        val entries = (1..8).map { i ->
+            SpeedDialEntry(id = i.toLong(), name = "Контакт $i", number = "+7900000000$i")
+        }
+        prefs.saveSpeedDialContacts(entries)
+        val loaded = prefs.getSpeedDialContacts()
+        assertEquals(Prefs.MAX_SPEED_DIAL, loaded.size)
+        assertEquals("Контакт 1", loaded.first().name)
+        assertEquals("+79000000001", loaded.first().number)
+    }
+
+    @Test
+    fun settingsJsonExportImportRoundTripExcludesSecrets() {
+        val src = Prefs(InMemorySharedPreferences(), { 1000L }, { 12 })
+        src.setFontScale(1.3f)
+        src.setBoldText(true)
+        src.setMasterPassword("secret9999")
+        src.setWhitelistModeEnabled(true)
+        src.setAllowedApps(setOf("com.neitl.phone", "com.neitl.sms"))
+        src.setQuietHoursEnabled(true)
+        src.setQuietHoursStart(22)
+        src.setQuietHoursEnd(8)
+        src.setQuietHoursAllowedApps(setOf("com.neitl.phone"))
+        src.setBlockSystemSettingsEnabled(true)
+        src.saveSpeedDialContacts(listOf(SpeedDialEntry(1L, "Мама", "+79991112233")))
+
+        val json = src.exportSettingsJson()
+        assertFalse(json.contains("secret9999"))
+        assertFalse(json.contains("master_secret"))
+
+        val dst = Prefs(InMemorySharedPreferences(), { 1000L }, { 12 })
+        assertTrue(dst.importSettingsJson(json))
+        assertEquals(1.3f, dst.getFontScale(), 0.001f)
+        assertTrue(dst.isBoldText())
+        assertFalse(dst.hasMasterPassword())
+        assertTrue(dst.isWhitelistModeEnabled())
+        assertEquals(setOf("com.neitl.phone", "com.neitl.sms"), dst.getAllowedApps())
+        assertTrue(dst.isQuietHoursEnabled())
+        assertEquals(22, dst.getQuietHoursStart())
+        assertEquals(8, dst.getQuietHoursEnd())
+        assertTrue(dst.isBlockSystemSettingsEnabled())
+        assertEquals("Мама", dst.getSpeedDialContacts().first().name)
+
+        assertFalse(dst.importSettingsJson("{\"format\":\"unknown\"}"))
+    }
 }

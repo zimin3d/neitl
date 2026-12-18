@@ -123,8 +123,22 @@ class FavoritesBlockController(
         val ctx = ui.activity
         container.removeAllViews()
 
+        if (prefs.isQuietHoursActiveNow()) {
+            val quietBadge = TextView(ctx).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 11.5f
+                text = String.format("[ТИХИЙ ЧАС до %02d:00]", prefs.getQuietHoursEnd())
+                setTextColor(ui.theme.warn)
+                setPadding(0, 0, 0, ui.dp(6))
+            }
+            container.addView(quietBadge)
+        }
+
         val allByPkg = appRepo.getVisibleApps(prefs).associateBy { it.packageName }
-        val folders = prefs.getFolders()
+        val folders = prefs.getFolders().filter { folder ->
+            !prefs.isQuietHoursActiveNow() && !prefs.isWhitelistModeEnabled() ||
+                folder.packages.any { it in allByPkg }
+        }
         val favApps = prefs.getFavorites().mapNotNull { allByPkg[it] }
 
         if (expandedFolderId != null && folders.none { it.id == expandedFolderId }) {
@@ -133,7 +147,13 @@ class FavoritesBlockController(
 
         val tiles: List<FavTile> = folders.map { FavTile.Folder(it) } + favApps.map { FavTile.App(it) }
         if (tiles.isEmpty()) {
-            container.addView(ui.makeMutedLine("нажмите [+] или [+папка] чтобы добавить ярлыки"))
+            val emptyHint = if (prefs.isQuietHoursActiveNow()) {
+                "в «Тихий час» доступны только разрешённые приложения"
+            } else {
+                "нажмите [+] или [+папка] чтобы добавить ярлыки"
+            }
+            container.addView(ui.makeMutedLine(emptyHint))
+            ThemeManager.applyTypography(container, prefs.getFontScale(), prefs.isBoldText())
             return
         }
 

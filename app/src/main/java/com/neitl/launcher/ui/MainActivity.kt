@@ -52,6 +52,7 @@ import com.neitl.launcher.ui.blocks.LauncherDialogs
 import com.neitl.launcher.ui.blocks.NotesBlockController
 import com.neitl.launcher.ui.blocks.NotificationsBlockController
 import com.neitl.launcher.ui.blocks.SearchBlockController
+import com.neitl.launcher.ui.blocks.SpeedDialBlockController
 import com.neitl.launcher.ui.blocks.UiChrome
 import com.neitl.launcher.ui.blocks.WidgetsBlockController
 import java.text.SimpleDateFormat
@@ -80,6 +81,7 @@ class MainActivity : Activity() {
     private lateinit var dialogs: LauncherDialogs
     private lateinit var searchBlock: SearchBlockController
     private lateinit var favoritesBlock: FavoritesBlockController
+    private lateinit var speedDialBlock: SpeedDialBlockController
     private lateinit var notificationsBlock: NotificationsBlockController
     private lateinit var notesBlock: NotesBlockController
     private lateinit var calendarBlock: CalendarBlockController
@@ -142,9 +144,22 @@ class MainActivity : Activity() {
     private val timeAndBatteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             infoBlocks.updateClockAndBattery(intent)
+            if (intent?.action == Intent.ACTION_TIME_TICK ||
+                intent?.action == Intent.ACTION_TIME_CHANGED ||
+                intent?.action == Intent.ACTION_TIMEZONE_CHANGED
+            ) {
+                val quietNow = prefs.isQuietHoursActiveNow()
+                if (quietNow != lastQuietHoursActive) {
+                    lastQuietHoursActive = quietNow
+                    favoritesBlock.update()
+                    updateDrawerList()
+                    searchBlock.refreshIfActive()
+                }
+            }
         }
     }
     private var receiverRegistered = false
+    private var lastQuietHoursActive = false
 
     private val appsChangedListener: () -> Unit = {
         if (!prefs.hasInitializedFavorites() && appRepo.getAllApps().isNotEmpty()) {
@@ -222,6 +237,13 @@ class MainActivity : Activity() {
             onCreateFolder = dialogs::showCreateFolderDialog,
             onPickFavorites = dialogs::showFavoritePickerDialog,
             onEditFolderApps = dialogs::showFolderAppsPickerDialog
+        )
+
+        speedDialBlock = SpeedDialBlockController(
+            ui = uiChrome,
+            prefs = prefs,
+            bgExecutor = bgExecutor,
+            mainHandler = mainHandler
         )
 
         notificationsBlock = NotificationsBlockController(
@@ -547,9 +569,11 @@ class MainActivity : Activity() {
     }
 
     private fun refreshAllBlocks() {
+        lastQuietHoursActive = prefs.isQuietHoursActiveNow()
         infoBlocks.updateClockAndBattery()
         infoBlocks.updateWeather()
         favoritesBlock.update()
+        speedDialBlock.update()
         infoBlocks.updateMedia()
         notificationsBlock.update()
         notesBlock.update()
@@ -744,7 +768,10 @@ class MainActivity : Activity() {
         val rightSig = rightSet.joinToString(",") { it.id }
         val themeSig = prefs.getThemeId().id
         val hiddenSig = prefs.getHiddenApps().sorted().joinToString(",")
-        val typoSig = "${prefs.getFontScale()}|${prefs.isBoldText()}|${prefs.isBlockSystemSettingsEnabled()}|$hiddenSig"
+        val parentalSig = "${prefs.isWhitelistModeEnabled()}|${prefs.getAllowedApps().sorted().joinToString(",")}|" +
+            "${prefs.isQuietHoursEnabled()}|${prefs.isQuietHoursActiveNow()}|${prefs.getQuietHoursStart()}-${prefs.getQuietHoursEnd()}|" +
+            "${prefs.getQuietHoursAllowedApps().sorted().joinToString(",")}"
+        val typoSig = "${prefs.getFontScale()}|${prefs.isBoldText()}|${prefs.isBlockSystemSettingsEnabled()}|$hiddenSig|$parentalSig"
         val sig = "$themeSig|$typoSig|$layoutMode:${blocks.joinToString(",") { it.id }}|$rightSig"
         if (!force && sig == renderedBlockSignature) return
         renderedBlockSignature = sig
@@ -819,6 +846,7 @@ class MainActivity : Activity() {
                 BlockType.HEADER -> infoBlocks.buildHeader()
                 BlockType.SEARCH -> searchBlock.build()
                 BlockType.FAVORITES -> favoritesBlock.build()
+                BlockType.SPEED_DIAL -> speedDialBlock.build()
                 BlockType.MEDIA -> infoBlocks.buildMedia()
                 BlockType.NOTIFICATIONS -> notificationsBlock.build()
                 BlockType.NOTES -> notesBlock.build()
@@ -887,6 +915,7 @@ class MainActivity : Activity() {
         infoBlocks.clearViews()
         searchBlock.clearViews()
         favoritesBlock.clearViews()
+        speedDialBlock.clearViews()
         notificationsBlock.clearViews()
         notesBlock.clearViews()
         calendarBlock.clearViews()
