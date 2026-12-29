@@ -23,6 +23,7 @@ import com.neitl.launcher.data.BlockType
 import com.neitl.launcher.data.CalendarEventItem
 import com.neitl.launcher.data.WritableCalendar
 import com.neitl.launcher.provider.CalendarProvider
+import com.neitl.launcher.ui.ThemeManager
 import com.neitl.launcher.util.CalendarUtils
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -83,11 +84,16 @@ class CalendarBlockController(
         }
 
         val (hdr, hdrTitle) = ui.makeSectionHeaderPair(ctx.getString(R.string.section_calendar), "→") {
+            val intent = Intent(
+                Intent.ACTION_VIEW,
+                CalendarContract.CONTENT_URI.buildUpon().appendPath("time").build()
+            )
+            val resolvedPkg = ctx.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName
+            if (resolvedPkg != null && ui.prefs.isPackageBlocked(resolvedPkg)) {
+                Toast.makeText(ctx, "Приложение ограничено", Toast.LENGTH_SHORT).show()
+                return@makeSectionHeaderPair
+            }
             try {
-                val intent = Intent(
-                    Intent.ACTION_VIEW,
-                    CalendarContract.CONTENT_URI.buildUpon().appendPath("time").build()
-                )
                 ctx.startActivity(intent)
             } catch (_: Exception) {
             }
@@ -327,6 +333,7 @@ class CalendarBlockController(
             }
             container.addView(row)
         }
+        ThemeManager.applyTypography(container, ui.prefs.getFontScale(), ui.prefs.isBoldText())
     }
 
     private fun renderPermissionPrompt() {
@@ -349,6 +356,7 @@ class CalendarBlockController(
             }
         }
         container.addView(prompt)
+        ThemeManager.applyTypography(container, ui.prefs.getFontScale(), ui.prefs.isBoldText())
     }
 
     private fun renderSelectedDayEvents() {
@@ -398,6 +406,7 @@ class CalendarBlockController(
             setOnClickListener { requestAddEvent() }
         }
         container.addView(addBtn)
+        ThemeManager.applyTypography(container, ui.prefs.getFontScale(), ui.prefs.isBoldText())
     }
 
     private fun requestAddEvent() {
@@ -527,7 +536,7 @@ class CalendarBlockController(
         box.addView(calBtn)
 
         val dateLabel = String.format(Locale.US, "%02d.%02d.%04d", selectedDay, selectedMonth + 1, selectedYear)
-        AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(ctx, ThemeManager.dialogTheme(ui.theme))
             .setTitle("Событие · $dateLabel")
             .setView(scroll)
             .setPositiveButton("Сохранить") { _, _ ->

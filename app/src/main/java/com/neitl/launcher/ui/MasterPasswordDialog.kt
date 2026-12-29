@@ -3,13 +3,23 @@ package com.neitl.launcher.ui
 import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
+import android.view.KeyEvent
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
 import com.neitl.launcher.data.Prefs
+import java.util.concurrent.Executors
 
 object MasterPasswordDialog {
+
+    private val cryptoExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     fun requireAuth(
         activity: Activity,
@@ -37,35 +47,80 @@ object MasterPasswordDialog {
             typeface = Typeface.MONOSPACE
             hint = "Введите мастер-пароль"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            imeOptions = EditorInfo.IME_ACTION_DONE
             setSingleLine(true)
             setPadding(padH, padV, padH, padV)
         }
 
-        AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        var submitted = false
+        val dialog = AlertDialog.Builder(activity, ThemeManager.dialogTheme(prefs.getThemeId()))
             .setTitle(title)
             .setView(input)
             .setCancelable(true)
-            .setOnCancelListener { onCancelled?.invoke() }
-            .setPositiveButton("Войти") { _, _ ->
-                val candidate = input.text?.toString().orEmpty()
-                if (prefs.verifyMasterPassword(candidate)) {
-                    prefs.clearMasterFailures()
-                    onAuthorized()
-                } else {
-                    val lockSec = prefs.recordMasterFailure()
-                    val msg = if (lockSec > 0) {
-                        "Неверный пароль. Блокировка на $lockSec с"
-                    } else {
-                        "Неверный мастер-пароль"
-                    }
-                    Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
-                    onCancelled?.invoke()
-                }
+            .setOnCancelListener {
+                if (!submitted) onCancelled?.invoke()
             }
+            .setPositiveButton("Войти", null)
             .setNegativeButton("Отмена") { _, _ ->
+                submitted = true
                 onCancelled?.invoke()
             }
-            .show()
+            .create()
+
+        dialog.window?.apply {
+            addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        }
+
+        val verify = {
+            if (!submitted) {
+                submitted = true
+                val candidate = input.text?.toString().orEmpty()
+                val positiveBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                positiveBtn?.isEnabled = false
+                input.isEnabled = false
+                cryptoExecutor.execute {
+                    val ok = prefs.verifyMasterPassword(candidate)
+                    val lockSec = if (ok) {
+                        prefs.clearMasterFailures()
+                        0
+                    } else {
+                        prefs.recordMasterFailure()
+                    }
+                    mainHandler.post {
+                        if (activity.isFinishing || activity.isDestroyed) return@post
+                        dialog.dismiss()
+                        if (ok) {
+                            onAuthorized()
+                        } else {
+                            val msg = if (lockSec > 0) {
+                                "Неверный пароль. Блокировка на $lockSec с"
+                            } else {
+                                "Неверный мастер-пароль"
+                            }
+                            Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                            onCancelled?.invoke()
+                        }
+                    }
+                }
+            }
+        }
+
+        input.setOnEditorActionListener { _, actionId, event ->
+            if (actionId == EditorInfo.IME_ACTION_DONE ||
+                actionId == EditorInfo.IME_ACTION_GO ||
+                event?.keyCode == KeyEvent.KEYCODE_ENTER
+            ) {
+                verify()
+                true
+            } else false
+        }
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener { verify() }
+            input.requestFocus()
+        }
+        dialog.show()
     }
 
     fun showSetPasswordDialog(
@@ -81,25 +136,45 @@ object MasterPasswordDialog {
             orientation = LinearLayout.VERTICAL
             setPadding(padH, padV, padH, padV)
         }
+        val note = TextView(activity).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 11.5f
+            text = "Запомните пароль: при утере сброс возможен только очисткой данных приложения."
+            setPadding(0, 0, 0, padV)
+        }
         val first = EditText(activity).apply {
             typeface = Typeface.MONOSPACE
             hint = "Новый мастер-пароль (мин. 4 символа)"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            imeOptions = EditorInfo.IME_ACTION_NEXT
             setSingleLine(true)
         }
         val confirm = EditText(activity).apply {
             typeface = Typeface.MONOSPACE
             hint = "Повторите мастер-пароль"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            imeOptions = EditorInfo.IME_ACTION_DONE
             setSingleLine(true)
         }
+        box.addView(note)
         box.addView(first)
         box.addView(confirm)
 
-        AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        var saving = false
+        val dialog = AlertDialog.Builder(activity, ThemeManager.dialogTheme(prefs.getThemeId()))
             .setTitle(if (prefs.hasMasterPassword()) "Сменить мастер-пароль" else "Задать мастер-пароль")
             .setView(box)
-            .setPositiveButton("Сохранить") { _, _ ->
+            .setPositiveButton("Сохранить", null)
+            .setNegativeButton("Отмена", null)
+            .create()
+
+        dialog.window?.apply {
+            addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        }
+
+        val save = {
+            if (!saving) {
                 val p1 = first.text?.toString().orEmpty()
                 val p2 = confirm.text?.toString().orEmpty()
                 when {
@@ -110,11 +185,56 @@ object MasterPasswordDialog {
                         Toast.makeText(activity, "Пароли не совпадают", Toast.LENGTH_SHORT).show()
                     }
                     else -> {
-                        prefs.setMasterPassword(p1)
-                        Toast.makeText(activity, "Мастер-пароль сохранён", Toast.LENGTH_SHORT).show()
-                        onSaved()
+                        saving = true
+                        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = false
+                        first.isEnabled = false
+                        confirm.isEnabled = false
+                        cryptoExecutor.execute {
+                            prefs.setMasterPassword(p1)
+                            mainHandler.post {
+                                if (activity.isFinishing || activity.isDestroyed) return@post
+                                dialog.dismiss()
+                                Toast.makeText(activity, "Мастер-пароль сохранён", Toast.LENGTH_SHORT).show()
+                                onSaved()
+                            }
+                        }
                     }
                 }
+            }
+        }
+
+        confirm.setOnEditorActionListener { _, actionId, event ->
+            if (actionId == EditorInfo.IME_ACTION_DONE || event?.keyCode == KeyEvent.KEYCODE_ENTER) {
+                save()
+                true
+            } else false
+        }
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener { save() }
+            first.requestFocus()
+        }
+        dialog.show()
+    }
+
+    fun showQuietHoursPauseDialog(
+        activity: Activity,
+        prefs: Prefs,
+        onChanged: () -> Unit
+    ) {
+        val options = arrayOf(
+            "Пауза на 15 минут",
+            "Пауза на 30 минут",
+            "Пауза на 60 минут"
+        )
+        val minutes = intArrayOf(15, 30, 60)
+        AlertDialog.Builder(activity, ThemeManager.dialogTheme(prefs.getThemeId()))
+            .setTitle("Временная пауза «Тихого часа»")
+            .setItems(options) { _, which ->
+                val min = minutes[which]
+                prefs.pauseQuietHoursForMinutes(min)
+                Toast.makeText(activity, "Тихий час на паузе ($min мин)", Toast.LENGTH_SHORT).show()
+                onChanged()
             }
             .setNegativeButton("Отмена", null)
             .show()

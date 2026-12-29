@@ -474,6 +474,7 @@ class QuickShadeOverlay(
             }
             grid.addView(row)
         }
+        ThemeManager.applyTypography(grid, prefs.getFontScale(), prefs.isBoldText())
     }
 
     private fun renderBrightness() {
@@ -633,6 +634,10 @@ class QuickShadeOverlay(
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 setOnClickListener {
                     close()
+                    if (prefs.isPackageBlocked(item.packageName, appRepo.getOtherHomeLaunchers())) {
+                        Toast.makeText(activity, "Приложение ограничено", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
                     try {
                         val pi = item.contentIntent
                         if (pi != null) {
@@ -676,8 +681,8 @@ class QuickShadeOverlay(
                     text = "×"
                     contentDescription = "Скрыть уведомление"
                     gravity = Gravity.CENTER
-                    minWidth = dp(40)
-                    minHeight = dp(40)
+                    minWidth = dp(44)
+                    minHeight = dp(44)
                     background = ThemeManager.rowRippleDrawable(theme)
                     setTextColor(theme.textMuted)
                     setOnClickListener { NeitlNotificationService.dismiss(item.key) }
@@ -686,6 +691,7 @@ class QuickShadeOverlay(
             }
             listBox.addView(row)
         }
+        ThemeManager.applyTypography(listBox, prefs.getFontScale(), prefs.isBoldText())
     }
 
     private fun toggleFlashlight() {

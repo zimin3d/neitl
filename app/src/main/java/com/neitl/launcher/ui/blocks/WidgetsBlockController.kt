@@ -22,6 +22,8 @@ import com.neitl.launcher.data.AppRepository
 import com.neitl.launcher.data.BlockType
 import com.neitl.launcher.data.Prefs
 import com.neitl.launcher.data.WidgetEntry
+import com.neitl.launcher.ui.MasterPasswordDialog
+import com.neitl.launcher.ui.ThemeManager
 import java.util.Locale
 
 class WidgetsBlockController(
@@ -115,7 +117,9 @@ class WidgetsBlockController(
             setPadding(0, ui.dp(10), 0, ui.dp(10))
         }
         val (hdr, hdrTitle) = ui.makeSectionHeaderPair("ВИДЖЕТЫ", "+виджет") {
-            launchWidgetPicker()
+            MasterPasswordDialog.requireAuth(ctx, prefs, "Виджеты") {
+                launchWidgetPicker()
+            }
         }
         root.addView(hdr)
         widgetsContainer = LinearLayout(ctx).apply {
@@ -202,6 +206,7 @@ class WidgetsBlockController(
                 gravity = Gravity.CENTER_VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 setOnLongClickListener {
+                    if (prefs.hasMasterPassword()) return@setOnLongClickListener false
                     card.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     card.alpha = 0.35f
                     val clip = ClipData.newPlainText("neitl_widget", entry.appWidgetId.toString())
@@ -254,33 +259,39 @@ class WidgetsBlockController(
             }
 
             val btnShorter = ui.makeInlineAction("-", "Уменьшить высоту виджета") {
-                val updated = prefs.getWidgets().map {
-                    if (it.appWidgetId == entry.appWidgetId) {
-                        it.copy(heightDp = (it.heightDp - 40).coerceAtLeast(90))
-                    } else it
+                MasterPasswordDialog.requireAuth(ctx, prefs, "Виджеты") {
+                    val updated = prefs.getWidgets().map {
+                        if (it.appWidgetId == entry.appWidgetId) {
+                            it.copy(heightDp = (it.heightDp - 40).coerceAtLeast(90))
+                        } else it
+                    }
+                    prefs.saveWidgets(updated)
+                    update(force = true)
                 }
-                prefs.saveWidgets(updated)
-                update(force = true)
             }
 
             val btnTaller = ui.makeInlineAction("+", "Увеличить высоту виджета") {
-                val updated = prefs.getWidgets().map {
-                    if (it.appWidgetId == entry.appWidgetId) {
-                        it.copy(heightDp = (it.heightDp + 40).coerceAtMost(460))
-                    } else it
+                MasterPasswordDialog.requireAuth(ctx, prefs, "Виджеты") {
+                    val updated = prefs.getWidgets().map {
+                        if (it.appWidgetId == entry.appWidgetId) {
+                            it.copy(heightDp = (it.heightDp + 40).coerceAtMost(460))
+                        } else it
+                    }
+                    prefs.saveWidgets(updated)
+                    update(force = true)
                 }
-                prefs.saveWidgets(updated)
-                update(force = true)
             }
 
             val btnRemove = ui.makeInlineAction("×", "Удалить виджет") {
-                hostViewCache.remove(entry.appWidgetId)
-                try {
-                    appWidgetHost.deleteAppWidgetId(entry.appWidgetId)
-                } catch (_: Exception) {
+                MasterPasswordDialog.requireAuth(ctx, prefs, "Удалить виджет") {
+                    hostViewCache.remove(entry.appWidgetId)
+                    try {
+                        appWidgetHost.deleteAppWidgetId(entry.appWidgetId)
+                    } catch (_: Exception) {
+                    }
+                    prefs.saveWidgets(prefs.getWidgets().filterNot { it.appWidgetId == entry.appWidgetId })
+                    update(force = true)
                 }
-                prefs.saveWidgets(prefs.getWidgets().filterNot { it.appWidgetId == entry.appWidgetId })
-                update(force = true)
             }
 
             bar.addView(title)
@@ -329,7 +340,9 @@ class WidgetsBlockController(
     private fun launchWidgetPicker() {
         val ctx = ui.activity
         val providers = try {
-            appWidgetManager.installedProviders
+            appWidgetManager.installedProviders.filter { info ->
+                !prefs.isPackageBlocked(info.provider.packageName, appRepo.getOtherHomeLaunchers())
+            }
         } catch (_: Exception) {
             emptyList()
         }
@@ -353,7 +366,7 @@ class WidgetsBlockController(
             }
         }.toTypedArray()
 
-        AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(ctx, ThemeManager.dialogTheme(ui.theme))
             .setTitle("Выбор виджета (${sorted.size})")
             .setItems(items) { _, which ->
                 val chosen = sorted[which]

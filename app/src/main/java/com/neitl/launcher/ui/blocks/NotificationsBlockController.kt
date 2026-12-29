@@ -8,12 +8,14 @@ import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import com.neitl.launcher.R
 import com.neitl.launcher.data.AppRepository
 import com.neitl.launcher.data.BlockType
 import com.neitl.launcher.data.NotifItem
 import com.neitl.launcher.data.Prefs
 import com.neitl.launcher.service.NeitlNotificationService
+import com.neitl.launcher.ui.ThemeManager
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -70,9 +72,10 @@ class NotificationsBlockController(
             text = "[очистить]"
             contentDescription = "Очистить все уведомления"
             gravity = Gravity.CENTER
-            minHeight = ui.dp(40)
+            minHeight = ui.dp(44)
             setPadding(ui.dp(8), ui.dp(4), ui.dp(2), ui.dp(4))
             background = ui.rowBg()
+            isFocusable = true
             setTextColor(ui.color(R.color.text_muted))
             visibility = View.GONE
             setOnClickListener {
@@ -115,6 +118,10 @@ class NotificationsBlockController(
                 setTextColor(ui.color(R.color.accent_amber))
                 setPadding(0, ui.dp(4), 0, ui.dp(4))
                 setOnClickListener {
+                    if (prefs.isBlockSystemSettingsEnabled()) {
+                        Toast.makeText(ctx, "Настройки телефона заблокированы", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
                     try {
                         ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     } catch (_: Exception) {
@@ -122,6 +129,7 @@ class NotificationsBlockController(
                 }
             }
             container.addView(prompt)
+            ThemeManager.applyTypography(container, prefs.getFontScale(), prefs.isBoldText())
             return
         }
 
@@ -135,6 +143,7 @@ class NotificationsBlockController(
 
         if (items.isEmpty()) {
             container.addView(ui.makeMutedLine(ctx.getString(R.string.no_notifications)))
+            ThemeManager.applyTypography(container, prefs.getFontScale(), prefs.isBoldText())
             return
         }
 
@@ -144,8 +153,13 @@ class NotificationsBlockController(
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.TOP
                 background = ui.rowBg()
+                isFocusable = true
                 setPadding(0, ui.dp(5), 0, ui.dp(5))
                 setOnClickListener {
+                    if (prefs.isPackageBlocked(n.packageName, appRepo.getOtherHomeLaunchers())) {
+                        Toast.makeText(ctx, "Приложение ограничено", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
                     try {
                         if (n.contentIntent != null) {
                             n.contentIntent.send()
@@ -229,5 +243,6 @@ class NotificationsBlockController(
             }
             container.addView(toggle)
         }
+        ThemeManager.applyTypography(container, prefs.getFontScale(), prefs.isBoldText())
     }
 }

@@ -16,6 +16,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.neitl.launcher.R
 import com.neitl.launcher.data.BlockType
@@ -31,10 +32,25 @@ class SpeedDialBlockController(
     private val ui: UiChrome,
     private val prefs: Prefs,
     private val bgExecutor: ExecutorService,
-    private val mainHandler: Handler = Handler(Looper.getMainLooper())
+    private val mainHandler: Handler = Handler(Looper.getMainLooper()),
+    private val reqCallPhoneCode: Int = 109
 ) {
     private var rootView: LinearLayout? = null
     private var container: LinearLayout? = null
+    private var pendingCallNumber: String? = null
+    private var callPermAskedOnce = false
+
+    fun onCallPhonePermissionResult(granted: Boolean) {
+        val number = pendingCallNumber
+        pendingCallNumber = null
+        if (!number.isNullOrEmpty()) {
+            if (granted) {
+                placeCall(number, direct = true)
+            } else {
+                placeCall(number, direct = false)
+            }
+        }
+    }
 
     fun clearViews() {
         rootView = null
@@ -203,8 +219,21 @@ class SpeedDialBlockController(
         if (clean.isEmpty()) return
         val canCall = ContextCompat.checkSelfPermission(ctx, Manifest.permission.CALL_PHONE) ==
             PackageManager.PERMISSION_GRANTED
-        val action = if (canCall) Intent.ACTION_CALL else Intent.ACTION_DIAL
-        val intent = Intent(action, Uri.fromParts("tel", clean, null)).apply {
+        if (canCall) {
+            placeCall(clean, direct = true)
+        } else if (!callPermAskedOnce) {
+            callPermAskedOnce = true
+            pendingCallNumber = clean
+            ActivityCompat.requestPermissions(ctx, arrayOf(Manifest.permission.CALL_PHONE), reqCallPhoneCode)
+        } else {
+            placeCall(clean, direct = false)
+        }
+    }
+
+    private fun placeCall(cleanNumber: String, direct: Boolean) {
+        val ctx = ui.activity
+        val action = if (direct) Intent.ACTION_CALL else Intent.ACTION_DIAL
+        val intent = Intent(action, Uri.fromParts("tel", cleanNumber, null)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         try {
@@ -212,7 +241,7 @@ class SpeedDialBlockController(
         } catch (_: Exception) {
             try {
                 ctx.startActivity(
-                    Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", clean, null))
+                    Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", cleanNumber, null))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             } catch (_: Exception) {
@@ -224,7 +253,7 @@ class SpeedDialBlockController(
     private fun showEntryActions(entry: SpeedDialEntry) {
         val ctx = ui.activity
         val options = arrayOf("Позвонить", "Изменить", "Удалить")
-        AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(ctx, ThemeManager.dialogTheme(ui.theme))
             .setTitle("${entry.name} (${PhoneUtils.formatNumber(entry.number)})")
             .setItems(options) { _, which ->
                 when (which) {
@@ -253,7 +282,7 @@ class SpeedDialBlockController(
             return
         }
         val options = arrayOf("Выбрать из контактов", "Ввести вручную")
-        AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(ctx, ThemeManager.dialogTheme(ui.theme))
             .setTitle("Добавить быстрый контакт")
             .setItems(options) { _, which ->
                 if (which == 0) {
@@ -279,20 +308,15 @@ class SpeedDialBlockController(
                 val labels = contacts.map { c ->
                     "${c.name} (${PhoneUtils.formatNumber(c.normalizedNumber)})"
                 }.toTypedArray()
-                AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                AlertDialog.Builder(ctx, ThemeManager.dialogTheme(ui.theme))
                     .setTitle("Выбрать контакт")
                     .setItems(labels) { _, which ->
                         val picked = contacts[which]
-                        val list = prefs.getSpeedDialContacts().toMutableList()
-                        list.add(
-                            SpeedDialEntry(
-                                id = System.currentTimeMillis(),
-                                name = picked.name,
-                                number = picked.normalizedNumber
-                            )
+                        showManualEntryDialog(
+                            editing = null,
+                            prefillName = picked.name,
+                            prefillNumber = picked.normalizedNumber
                         )
-                        prefs.saveSpeedDialContacts(list)
-                        update()
                     }
                     .setNegativeButton("Отмена", null)
                     .show()
@@ -300,7 +324,11 @@ class SpeedDialBlockController(
         }
     }
 
-    private fun showManualEntryDialog(editing: SpeedDialEntry?) {
+    private fun showManualEntryDialog(
+        editing: SpeedDialEntry?,
+        prefillName: String = "",
+        prefillNumber: String = ""
+    ) {
         val ctx = ui.activity
         val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -308,14 +336,14 @@ class SpeedDialBlockController(
         }
         val nameInput = EditText(ctx).apply {
             hint = "Имя (например, Мама)"
-            setText(editing?.name.orEmpty())
+            setText(editing?.name ?: prefillName)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
             typeface = Typeface.MONOSPACE
             setSingleLine(true)
         }
         val phoneInput = EditText(ctx).apply {
             hint = "Номер телефона"
-            setText(editing?.number.orEmpty())
+            setText(editing?.number ?: prefillNumber)
             inputType = InputType.TYPE_CLASS_PHONE
             typeface = Typeface.MONOSPACE
             setSingleLine(true)
@@ -323,7 +351,7 @@ class SpeedDialBlockController(
         box.addView(nameInput)
         box.addView(phoneInput)
 
-        AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(ctx, ThemeManager.dialogTheme(ui.theme))
             .setTitle(if (editing == null) "Новый быстрый контакт" else "Изменить контакт")
             .setView(box)
             .setPositiveButton("Сохранить") { _, _ ->

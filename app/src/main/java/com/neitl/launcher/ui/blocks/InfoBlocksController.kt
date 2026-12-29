@@ -27,6 +27,7 @@ import com.neitl.launcher.provider.SystemStatusProvider
 import com.neitl.launcher.provider.WeatherProvider
 import com.neitl.launcher.ui.DialerActivity
 import com.neitl.launcher.ui.SettingsActivity
+import com.neitl.launcher.ui.ThemeManager
 import com.neitl.launcher.update.AppUpdater
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -35,6 +36,7 @@ import java.util.concurrent.ExecutorService
 
 class InfoBlocksController(
     private val ui: UiChrome,
+    private val appRepo: AppRepository,
     private val systemProvider: SystemStatusProvider,
     private val mediaProvider: MediaProvider,
     private val bgExecutor: ExecutorService,
@@ -231,10 +233,16 @@ class InfoBlocksController(
         left.addView(metaRow)
 
         val btnDialer = ui.makeIconChipButton(R.drawable.ic_phone, "Телефон и контакты", chipSizeDp) {
+            if (ui.prefs.isPackageBlocked(AppUpdater.PHONE_PACKAGE, appRepo.getOtherHomeLaunchers()) &&
+                ui.prefs.isAppHidden(AppUpdater.PHONE_PACKAGE)
+            ) {
+                Toast.makeText(ctx, "Приложение ограничено", Toast.LENGTH_SHORT).show()
+                return@makeIconChipButton
+            }
             val phoneIntent = ctx.packageManager.getLaunchIntentForPackage(AppUpdater.PHONE_PACKAGE)
             if (phoneIntent != null) {
                 phoneIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                phoneIntent.putExtra(AppRepository.EXTRA_THEME, ui.theme.id.id)
+                AppRepository.attachSuiteExtras(phoneIntent, ui.prefs)
                 try {
                     ctx.startActivity(phoneIntent)
                 } catch (_: Exception) {
@@ -246,10 +254,14 @@ class InfoBlocksController(
         }
 
         val btnSms = ui.makeIconChipButton(R.drawable.ic_sms, "Сообщения", chipSizeDp) {
+            if (ui.prefs.isPackageBlocked(AppUpdater.SMS_PACKAGE, appRepo.getOtherHomeLaunchers())) {
+                Toast.makeText(ctx, "Приложение ограничено", Toast.LENGTH_SHORT).show()
+                return@makeIconChipButton
+            }
             val smsIntent = ctx.packageManager.getLaunchIntentForPackage(AppUpdater.SMS_PACKAGE)
             if (smsIntent != null) {
                 smsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                smsIntent.putExtra(AppRepository.EXTRA_THEME, ui.theme.id.id)
+                AppRepository.attachSuiteExtras(smsIntent, ui.prefs)
                 try {
                     ctx.startActivity(smsIntent)
                 } catch (_: Exception) {
@@ -396,7 +408,14 @@ class InfoBlocksController(
         val info = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener { mediaProvider.openPlayer() }
+            setOnClickListener {
+                val mediaPkg = latestMediaState.packageName
+                if (mediaPkg.isNotEmpty() && ui.prefs.isPackageBlocked(mediaPkg, appRepo.getOtherHomeLaunchers())) {
+                    Toast.makeText(ctx, "Приложение ограничено", Toast.LENGTH_SHORT).show()
+                } else {
+                    mediaProvider.openPlayer()
+                }
+            }
             setOnLongClickListener {
                 ui.onStartBlockDrag(root, BlockType.MEDIA)
                 true
@@ -596,7 +615,7 @@ class InfoBlocksController(
         }
         scroll.addView(tv)
 
-        AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(ctx, ThemeManager.dialogTheme(ui.theme))
             .setTitle("Погода · ${snap?.city ?: ui.prefs.getWeatherCity()}")
             .setView(scroll)
             .setPositiveButton("Обновить") { _, _ ->
@@ -624,7 +643,7 @@ class InfoBlocksController(
             setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12))
         }
 
-        AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(ctx, ThemeManager.dialogTheme(ui.theme))
             .setTitle("Город погоды")
             .setView(input)
             .setPositiveButton("Сохранить") { _, _ ->
@@ -651,10 +670,14 @@ class InfoBlocksController(
 
     fun openClockApp() {
         val ctx = ui.activity
+        if (ui.prefs.isPackageBlocked(AppUpdater.CLOCK_PACKAGE, appRepo.getOtherHomeLaunchers())) {
+            Toast.makeText(ctx, "Приложение ограничено", Toast.LENGTH_SHORT).show()
+            return
+        }
         val clockIntent = ctx.packageManager.getLaunchIntentForPackage(AppUpdater.CLOCK_PACKAGE)
         if (clockIntent != null) {
             clockIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            clockIntent.putExtra(AppRepository.EXTRA_THEME, ui.theme.id.id)
+            AppRepository.attachSuiteExtras(clockIntent, ui.prefs)
             try {
                 ctx.startActivity(clockIntent)
                 return

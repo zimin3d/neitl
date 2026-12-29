@@ -18,17 +18,19 @@ import javax.crypto.spec.PBEKeySpec
 class Prefs internal constructor(
     private val sp: SharedPreferences,
     private val elapsedRealtimeMs: () -> Long,
-    private val currentHourProvider: () -> Int
+    private val currentHourProvider: () -> Int,
+    private val currentTimeMs: () -> Long = { System.currentTimeMillis() }
 ) {
     internal constructor(
         sp: SharedPreferences,
         elapsedRealtimeMs: () -> Long
-    ) : this(sp, elapsedRealtimeMs, { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) })
+    ) : this(sp, elapsedRealtimeMs, { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }, { System.currentTimeMillis() })
 
     constructor(context: Context) : this(
         context.getSharedPreferences("neitl_prefs", Context.MODE_PRIVATE),
         { SystemClock.elapsedRealtime() },
-        { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
+        { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) },
+        { System.currentTimeMillis() }
     )
 
     fun getBlockOrder(): List<BlockType> {
@@ -234,8 +236,35 @@ class Prefs internal constructor(
         sp.edit().putString(KEY_QUIET_HOURS_APPS, clean.joinToString(",")).apply()
     }
 
+    fun isQuietHoursPaused(): Boolean {
+        val until = sp.getLong(KEY_QUIET_PAUSE_UNTIL_MS, 0L)
+        if (until <= 0L) return false
+        if (currentTimeMs() >= until) {
+            sp.edit().putLong(KEY_QUIET_PAUSE_UNTIL_MS, 0L).apply()
+            return false
+        }
+        return true
+    }
+
+    fun getQuietHoursPauseRemainingMinutes(): Int {
+        val until = sp.getLong(KEY_QUIET_PAUSE_UNTIL_MS, 0L)
+        val remMs = until - currentTimeMs()
+        if (remMs <= 0L) return 0
+        return ((remMs + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+    }
+
+    fun pauseQuietHoursForMinutes(minutes: Int) {
+        val clamped = minutes.coerceIn(1, 240)
+        sp.edit().putLong(KEY_QUIET_PAUSE_UNTIL_MS, currentTimeMs() + clamped * 60_000L).apply()
+    }
+
+    fun clearQuietHoursPause() {
+        sp.edit().putLong(KEY_QUIET_PAUSE_UNTIL_MS, 0L).apply()
+    }
+
     fun isQuietHoursActiveNow(hour: Int = currentHourProvider()): Boolean {
         if (!isQuietHoursEnabled()) return false
+        if (isQuietHoursPaused()) return false
         val h = hour.coerceIn(0, 23)
         val start = getQuietHoursStart()
         val end = getQuietHoursEnd()
@@ -259,13 +288,13 @@ class Prefs internal constructor(
     ): Boolean {
         if (isBlockSystemSettingsEnabled() && packageName in SYSTEM_SETTINGS_PACKAGES) return true
         if (isParentalControlActive() && packageName in otherLaunchers) return true
+        if (isAppHidden(packageName)) return true
         if (isQuietHoursActiveNow(currentHour)) {
             return packageName !in getQuietHoursAllowedApps()
         }
         if (isWhitelistModeEnabled()) {
             return packageName !in getAllowedApps()
         }
-        if (isAppHidden(packageName)) return true
         return false
     }
 
@@ -766,6 +795,7 @@ class Prefs internal constructor(
         private const val KEY_QUIET_HOURS_START = "quiet_hours_start"
         private const val KEY_QUIET_HOURS_END = "quiet_hours_end"
         private const val KEY_QUIET_HOURS_APPS = "quiet_hours_apps"
+        private const val KEY_QUIET_PAUSE_UNTIL_MS = "quiet_hours_pause_until_ms"
         private const val KEY_SPEED_DIAL = "speed_dial_contacts"
         private const val KEY_BLOCK_SYSTEM_SETTINGS = "block_system_settings"
         private const val DEFAULT_QUIET_START = 21

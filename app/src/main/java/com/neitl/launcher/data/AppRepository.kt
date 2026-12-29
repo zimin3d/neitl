@@ -205,9 +205,7 @@ class AppRepository(context: Context) {
             packageName == AppUpdater.SMS_PACKAGE ||
             packageName == AppUpdater.CLOCK_PACKAGE
         ) {
-            intent.putExtra(EXTRA_THEME, prefs.getThemeId().id)
-            intent.putExtra(EXTRA_FONT_SCALE, prefs.getFontScale())
-            intent.putExtra(EXTRA_BOLD_TEXT, prefs.isBoldText())
+            attachSuiteExtras(intent, prefs)
         }
         return try {
             appContext.startActivity(intent)
@@ -295,6 +293,12 @@ class AppRepository(context: Context) {
         const val EXTRA_THEME = "com.neitl.EXTRA_THEME"
         const val EXTRA_FONT_SCALE = "com.neitl.EXTRA_FONT_SCALE"
         const val EXTRA_BOLD_TEXT = "com.neitl.EXTRA_BOLD_TEXT"
+
+        fun attachSuiteExtras(intent: Intent, prefs: Prefs) {
+            intent.putExtra(EXTRA_THEME, prefs.getThemeId().id)
+            intent.putExtra(EXTRA_FONT_SCALE, prefs.getFontScale())
+            intent.putExtra(EXTRA_BOLD_TEXT, prefs.isBoldText())
+        }
         private const val LOW_RAM_THRESHOLD_BYTES = 1_500_000_000L
 
         private fun detectLowRam(context: Context): Boolean {

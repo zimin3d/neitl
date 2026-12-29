@@ -10,6 +10,7 @@ import com.neitl.launcher.data.AppRepository
 import com.neitl.launcher.data.FolderItem
 import com.neitl.launcher.data.Prefs
 import com.neitl.launcher.ui.MasterPasswordDialog
+import com.neitl.launcher.ui.ThemeManager
 
 class LauncherDialogs(
     private val activity: Activity,
@@ -34,7 +35,7 @@ class LauncherDialogs(
                 items.add("О приложении")
                 items.add("Удалить")
             }
-            AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            AlertDialog.Builder(activity, ThemeManager.dialogTheme(prefs.getThemeId()))
                 .setTitle(app.label)
                 .setItems(items.toTypedArray()) { _, which ->
                     when (which) {
@@ -45,6 +46,12 @@ class LauncherDialogs(
                         }
                         1 -> {
                             prefs.toggleHiddenApp(app.packageName)
+                            if (prefs.isWhitelistModeEnabled()) {
+                                prefs.setAllowedApps(prefs.getAllowedApps() - app.packageName)
+                            }
+                            if (prefs.isQuietHoursActiveNow()) {
+                                prefs.setQuietHoursAllowedApps(prefs.getQuietHoursAllowedApps() - app.packageName)
+                            }
                             Toast.makeText(activity, "Скрыто: ${app.label}", Toast.LENGTH_SHORT).show()
                             onFavoritesChanged()
                             onDrawerChanged()
@@ -65,7 +72,7 @@ class LauncherDialogs(
             val labels = apps.map { it.label }.toTypedArray()
             val checked = apps.map { it.packageName in currentFavs }.toBooleanArray()
 
-            AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            AlertDialog.Builder(activity, ThemeManager.dialogTheme(prefs.getThemeId()))
                 .setTitle("Избранные приложения")
                 .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
                     val pkg = apps[which].packageName
@@ -91,7 +98,7 @@ class LauncherDialogs(
                 setSingleLine(true)
                 setPadding(dp(20), dp(14), dp(20), dp(14))
             }
-            AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            AlertDialog.Builder(activity, ThemeManager.dialogTheme(prefs.getThemeId()))
                 .setTitle("Новая папка")
                 .setView(input)
                 .setPositiveButton("Далее") { _, _ ->
@@ -120,7 +127,7 @@ class LauncherDialogs(
                 "Переименовать",
                 "Удалить папку"
             )
-            AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            AlertDialog.Builder(activity, ThemeManager.dialogTheme(prefs.getThemeId()))
                 .setTitle("Папка: ${folder.name}")
                 .setItems(options) { _, which ->
                     when (which) {
@@ -145,7 +152,7 @@ class LauncherDialogs(
             setSingleLine(true)
             setPadding(dp(20), dp(14), dp(20), dp(14))
         }
-        AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(activity, ThemeManager.dialogTheme(prefs.getThemeId()))
             .setTitle("Переименовать папку")
             .setView(input)
             .setPositiveButton("Сохранить") { _, _ ->
@@ -170,7 +177,7 @@ class LauncherDialogs(
                 val labels = apps.map { it.label }.toTypedArray()
                 val checked = apps.map { it.packageName in selected }.toBooleanArray()
 
-                AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                AlertDialog.Builder(activity, ThemeManager.dialogTheme(prefs.getThemeId()))
                     .setTitle("Приложения в «${folder.name}»")
                     .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
                         val pkg = apps[which].packageName

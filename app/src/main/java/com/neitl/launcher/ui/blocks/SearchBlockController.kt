@@ -18,6 +18,7 @@ import com.neitl.launcher.data.AppItem
 import com.neitl.launcher.data.AppRepository
 import com.neitl.launcher.data.BlockType
 import com.neitl.launcher.data.Prefs
+import com.neitl.launcher.ui.ThemeManager
 import com.neitl.launcher.util.CalcEvaluator
 
 class SearchBlockController(
@@ -74,8 +75,12 @@ class SearchBlockController(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = ui.inputBg()
-            setPadding(ui.dp(10), 0, ui.dp(6), 0)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, ui.dp(42))
+            minimumHeight = ui.dp(44)
+            setPadding(ui.dp(10), ui.dp(2), ui.dp(6), ui.dp(2))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
         }
 
         val prompt = TextView(ctx).apply {
@@ -99,7 +104,8 @@ class SearchBlockController(
             maxLines = 1
             imeOptions = EditorInfo.IME_ACTION_GO
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            minimumHeight = ui.dp(40)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
         searchClear = TextView(ctx).apply {
@@ -238,5 +244,8 @@ class SearchBlockController(
         }
 
         container.visibility = if (container.childCount > 0) View.VISIBLE else View.GONE
+        if (container.childCount > 0) {
+            ThemeManager.applyTypography(container, prefs.getFontScale(), prefs.isBoldText())
+        }
     }
 }

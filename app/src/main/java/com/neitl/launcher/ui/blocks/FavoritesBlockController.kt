@@ -13,6 +13,7 @@ import com.neitl.launcher.data.AppRepository
 import com.neitl.launcher.data.BlockType
 import com.neitl.launcher.data.FolderItem
 import com.neitl.launcher.data.Prefs
+import com.neitl.launcher.ui.MasterPasswordDialog
 import com.neitl.launcher.ui.ThemeManager
 import java.util.Locale
 
@@ -26,7 +27,8 @@ class FavoritesBlockController(
     private val onFolderLongClick: (FolderItem) -> Unit,
     private val onCreateFolder: () -> Unit,
     private val onPickFavorites: () -> Unit,
-    private val onEditFolderApps: (FolderItem) -> Unit
+    private val onEditFolderApps: (FolderItem) -> Unit,
+    private val onQuietHoursChanged: () -> Unit = {}
 ) {
     private var favoritesContainer: LinearLayout? = null
     var expandedFolderId: String? = null
@@ -127,11 +129,40 @@ class FavoritesBlockController(
             val quietBadge = TextView(ctx).apply {
                 typeface = Typeface.MONOSPACE
                 textSize = 11.5f
-                text = String.format("[ТИХИЙ ЧАС до %02d:00]", prefs.getQuietHoursEnd())
+                text = String.format("[ТИХИЙ ЧАС до %02d:00 · пауза]", prefs.getQuietHoursEnd())
                 setTextColor(ui.theme.warn)
-                setPadding(0, 0, 0, ui.dp(6))
+                background = ui.rowBg()
+                minHeight = ui.dp(36)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(ui.dp(2), ui.dp(4), ui.dp(6), ui.dp(6))
+                isFocusable = true
+                setOnClickListener {
+                    MasterPasswordDialog.requireAuth(ctx, prefs, "Пауза «Тихого часа»") {
+                        MasterPasswordDialog.showQuietHoursPauseDialog(ctx, prefs) {
+                            onQuietHoursChanged()
+                        }
+                    }
+                }
             }
             container.addView(quietBadge)
+        } else if (prefs.isQuietHoursEnabled() && prefs.isQuietHoursPaused()) {
+            val remMin = prefs.getQuietHoursPauseRemainingMinutes()
+            val pauseBadge = TextView(ctx).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 11.5f
+                text = "[ПАУЗА «ТИХОГО ЧАСА» · $remMin мин · вернуть]"
+                setTextColor(ui.theme.accent)
+                background = ui.rowBg()
+                minHeight = ui.dp(36)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(ui.dp(2), ui.dp(4), ui.dp(6), ui.dp(6))
+                isFocusable = true
+                setOnClickListener {
+                    prefs.clearQuietHoursPause()
+                    onQuietHoursChanged()
+                }
+            }
+            container.addView(pauseBadge)
         }
 
         val allByPkg = appRepo.getVisibleApps(prefs).associateBy { it.packageName }

@@ -513,7 +513,7 @@ class SettingsActivity : Activity() {
             setPadding(dp(16), dp(12), dp(16), dp(12))
         }
 
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(this, ThemeManager.dialogTheme(theme))
             .setTitle("Город погоды")
             .setView(input)
             .setPositiveButton("Сохранить") { _, _ ->
@@ -814,14 +814,18 @@ class SettingsActivity : Activity() {
             ) {
                 val next = !whitelistOn
                 if (next && prefs.getAllowedApps().isEmpty()) {
-                    prefs.setWhitelistModeEnabled(true)
                     showMultiAppsPicker(
-                        title = "Разрешённые приложения",
+                        title = "Выберите разрешённые приложения",
                         initialSelected = prefs.getAllowedApps()
                     ) { selected ->
-                        prefs.setAllowedApps(selected)
-                        Toast.makeText(this, "Разрешено приложений: ${selected.size}", Toast.LENGTH_SHORT).show()
-                        renderActiveTab()
+                        if (selected.isEmpty()) {
+                            Toast.makeText(this, "Выберите хотя бы одно приложение", Toast.LENGTH_SHORT).show()
+                        } else {
+                            prefs.setAllowedApps(selected)
+                            prefs.setWhitelistModeEnabled(true)
+                            Toast.makeText(this, "Белый список включён (${selected.size})", Toast.LENGTH_SHORT).show()
+                            renderActiveTab()
+                        }
                     }
                 } else {
                     prefs.setWhitelistModeEnabled(next)
@@ -849,7 +853,12 @@ class SettingsActivity : Activity() {
 
         val quietOn = prefs.isQuietHoursEnabled()
         val quietNow = prefs.isQuietHoursActiveNow()
-        val quietStateTag = if (quietNow) " • СЕЙЧАС" else ""
+        val quietPaused = quietOn && prefs.isQuietHoursPaused()
+        val quietStateTag = when {
+            quietPaused -> " • ПАУЗА ${prefs.getQuietHoursPauseRemainingMinutes()} мин"
+            quietNow -> " • СЕЙЧАС"
+            else -> ""
+        }
         contentContainer.addView(
             makeChipAction(
                 text = if (quietOn) "[ON]  «Тихий час» (${prefs.formatQuietHoursRange()}$quietStateTag)" else "[OFF] «Тихий час» (${prefs.formatQuietHoursRange()})",
@@ -857,6 +866,9 @@ class SettingsActivity : Activity() {
             ) {
                 val next = !quietOn
                 prefs.setQuietHoursEnabled(next)
+                if (!next) {
+                    prefs.clearQuietHoursPause()
+                }
                 if (next && prefs.getQuietHoursAllowedApps().isEmpty()) {
                     val defaults = buildSet {
                         add(AppUpdater.PHONE_PACKAGE)
@@ -870,6 +882,26 @@ class SettingsActivity : Activity() {
                 renderActiveTab()
             }
         )
+
+        if (quietNow) {
+            contentContainer.addView(
+                makeChipAction("[→] Пауза «Тихого часа» (15 / 30 / 60 мин)", theme.warn) {
+                    MasterPasswordDialog.showQuietHoursPauseDialog(this, prefs) {
+                        renderActiveTab()
+                    }
+                }
+            )
+        } else if (quietPaused) {
+            contentContainer.addView(
+                makeChipAction(
+                    "[✕] Снять паузу «Тихого часа» (осталось ${prefs.getQuietHoursPauseRemainingMinutes()} мин)",
+                    theme.accent
+                ) {
+                    prefs.clearQuietHoursPause()
+                    renderActiveTab()
+                }
+            )
+        }
 
         contentContainer.addView(
             makeChipAction(
@@ -1276,7 +1308,7 @@ class SettingsActivity : Activity() {
         scroll.addView(tv)
 
         val actionWord = if (installedVer == null) "Установить" else "Обновить"
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(this, ThemeManager.dialogTheme(theme))
             .setTitle("${app.displayName} ${release.tagName}")
             .setView(scroll)
             .setPositiveButton(actionWord) { _, _ ->
@@ -1347,7 +1379,7 @@ class SettingsActivity : Activity() {
     private fun showLockTypePicker() {
         val types = LockType.entries
         val labels = types.map { it.label }.toTypedArray()
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(this, ThemeManager.dialogTheme(theme))
             .setTitle("Тип блокировки экрана")
             .setItems(labels) { _, which ->
                 when (types[which]) {
@@ -1401,7 +1433,7 @@ class SettingsActivity : Activity() {
         box.addView(first)
         box.addView(confirm)
 
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(this, ThemeManager.dialogTheme(theme))
             .setTitle("Настройка: ${type.label}")
             .setView(box)
             .setPositiveButton("Сохранить") { _, _ ->
@@ -1439,7 +1471,7 @@ class SettingsActivity : Activity() {
         box.addView(status)
         box.addView(patternView)
 
-        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        val dialog = AlertDialog.Builder(this, ThemeManager.dialogTheme(theme))
             .setTitle("Графический ключ")
             .setView(box)
             .setNegativeButton("Отмена", null)
@@ -1515,11 +1547,11 @@ class SettingsActivity : Activity() {
 
     private fun showQuietHoursTimePicker() {
         val hours = Array(24) { String.format("%02d:00", it) }
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(this, ThemeManager.dialogTheme(theme))
             .setTitle("Начало «Тихого часа»")
             .setSingleChoiceItems(hours, prefs.getQuietHoursStart()) { startDlg, startHour ->
                 startDlg.dismiss()
-                AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                AlertDialog.Builder(this, ThemeManager.dialogTheme(theme))
                     .setTitle("Конец «Тихого часа» (начало ${hours[startHour]})")
                     .setSingleChoiceItems(hours, prefs.getQuietHoursEnd()) { endDlg, endHour ->
                         endDlg.dismiss()
@@ -1576,7 +1608,7 @@ class SettingsActivity : Activity() {
                 val labels = apps.map { it.second }.toTypedArray()
                 val checked = apps.map { it.first in selected }.toBooleanArray()
 
-                AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                AlertDialog.Builder(this, ThemeManager.dialogTheme(theme))
                     .setTitle(title)
                     .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
                         val pkg = apps[which].first

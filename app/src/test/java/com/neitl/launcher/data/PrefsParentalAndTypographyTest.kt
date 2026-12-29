@@ -186,4 +186,37 @@ class PrefsParentalAndTypographyTest {
 
         assertFalse(dst.importSettingsJson("{\"format\":\"unknown\"}"))
     }
+
+    @Test
+    fun quietHoursPauseAndHiddenOverrideWhitelistWork() {
+        var nowMs = 1_000_000L
+        val prefs = Prefs(InMemorySharedPreferences(), { 1000L }, { 22 }, { nowMs })
+        prefs.setQuietHoursStart(21)
+        prefs.setQuietHoursEnd(7)
+        prefs.setQuietHoursAllowedApps(setOf("com.neitl.phone"))
+        prefs.setQuietHoursEnabled(true)
+
+        assertTrue(prefs.isQuietHoursActiveNow())
+        assertTrue(prefs.isPackageBlocked("com.youtube.app"))
+
+        prefs.pauseQuietHoursForMinutes(30)
+        assertTrue(prefs.isQuietHoursPaused())
+        assertEquals(30, prefs.getQuietHoursPauseRemainingMinutes())
+        assertFalse(prefs.isQuietHoursActiveNow())
+        assertFalse(prefs.isPackageBlocked("com.youtube.app"))
+
+        // After 31 minutes pause expires automatically
+        nowMs += 31 * 60_000L
+        assertFalse(prefs.isQuietHoursPaused())
+        assertTrue(prefs.isQuietHoursActiveNow())
+        assertTrue(prefs.isPackageBlocked("com.youtube.app"))
+
+        // Explicit hide overrides whitelist
+        prefs.setQuietHoursEnabled(false)
+        prefs.setAllowedApps(setOf("com.neitl.phone", "com.game.app"))
+        prefs.setWhitelistModeEnabled(true)
+        assertFalse(prefs.isPackageBlocked("com.game.app"))
+        prefs.toggleHiddenApp("com.game.app")
+        assertTrue(prefs.isPackageBlocked("com.game.app"))
+    }
 }

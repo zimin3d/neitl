@@ -224,6 +224,10 @@ class DialerActivity : Activity() {
     }
 
     private fun restoreSystemDialer() {
+        if (prefs.isBlockSystemSettingsEnabled()) {
+            Toast.makeText(this, "Настройки телефона заблокированы", Toast.LENGTH_SHORT).show()
+            return
+        }
         val tm = getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
         val sysPkg = try {
             tm?.systemDialerPackage
@@ -676,8 +680,9 @@ class DialerActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = inputBg()
-            setPadding(dp(10), 0, dp(4), 0)
-            layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f)
+            minimumHeight = dp(44)
+            setPadding(dp(10), dp(2), dp(4), dp(2))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         val prompt = TextView(this).apply {
             typeface = Typeface.MONOSPACE
@@ -694,7 +699,8 @@ class DialerActivity : Activity() {
             setHintTextColor(theme.textMuted)
             maxLines = 1
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            minimumHeight = dp(40)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -742,7 +748,7 @@ class DialerActivity : Activity() {
             setTextColor(theme.accent)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(44)
+                LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
                 marginStart = dp(6)
             }
@@ -979,7 +985,7 @@ class DialerActivity : Activity() {
             starLabel,
             "Удалить контакт"
         )
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(this, ThemeManager.dialogTheme(theme))
             .setTitle("${contact.name} (${PhoneUtils.formatNumber(contact.normalizedNumber)})")
             .setItems(options) { _, which ->
                 when (which) {
@@ -1004,7 +1010,7 @@ class DialerActivity : Activity() {
             "Сохранить в контакты",
             "Копировать номер"
         )
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(this, ThemeManager.dialogTheme(theme))
             .setTitle(display)
             .setItems(options) { _, which ->
                 when (which) {
@@ -1112,7 +1118,7 @@ class DialerActivity : Activity() {
         container.addView(nameInput)
         container.addView(phoneInput)
 
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog.Builder(this, ThemeManager.dialogTheme(theme))
             .setTitle(title)
             .setView(container)
             .setPositiveButton(positiveLabel) { _, _ ->
@@ -1148,7 +1154,7 @@ class DialerActivity : Activity() {
 
     private fun confirmDeleteContact(contact: ContactEntry) {
         ensureWriteContactsPermission {
-            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            AlertDialog.Builder(this, ThemeManager.dialogTheme(theme))
                 .setTitle("Удалить контакт?")
                 .setMessage("${contact.name} (${PhoneUtils.formatNumber(contact.normalizedNumber)})")
                 .setPositiveButton("Удалить") { _, _ ->

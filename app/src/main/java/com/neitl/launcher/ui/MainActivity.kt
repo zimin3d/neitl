@@ -236,14 +236,21 @@ class MainActivity : Activity() {
             onFolderLongClick = dialogs::showFolderContextDialog,
             onCreateFolder = dialogs::showCreateFolderDialog,
             onPickFavorites = dialogs::showFavoritePickerDialog,
-            onEditFolderApps = dialogs::showFolderAppsPickerDialog
+            onEditFolderApps = dialogs::showFolderAppsPickerDialog,
+            onQuietHoursChanged = {
+                lastQuietHoursActive = prefs.isQuietHoursActiveNow()
+                favoritesBlock.update()
+                updateDrawerList()
+                searchBlock.refreshIfActive()
+            }
         )
 
         speedDialBlock = SpeedDialBlockController(
             ui = uiChrome,
             prefs = prefs,
             bgExecutor = bgExecutor,
-            mainHandler = mainHandler
+            mainHandler = mainHandler,
+            reqCallPhoneCode = REQ_CALL_PHONE
         )
 
         notificationsBlock = NotificationsBlockController(
@@ -280,6 +287,7 @@ class MainActivity : Activity() {
 
         infoBlocks = InfoBlocksController(
             ui = uiChrome,
+            appRepo = appRepo,
             systemProvider = systemProvider,
             mediaProvider = mediaProvider,
             bgExecutor = bgExecutor,
@@ -559,6 +567,9 @@ class MainActivity : Activity() {
                     grantResults.getOrNull(i) == PackageManager.PERMISSION_GRANTED
             }
             calendarBlock.onWritePermissionResult(writeGranted)
+        } else if (requestCode == REQ_CALL_PHONE) {
+            val callGranted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+            speedDialBlock.onCallPhonePermissionResult(callGranted)
         }
     }
 
@@ -769,7 +780,7 @@ class MainActivity : Activity() {
         val themeSig = prefs.getThemeId().id
         val hiddenSig = prefs.getHiddenApps().sorted().joinToString(",")
         val parentalSig = "${prefs.isWhitelistModeEnabled()}|${prefs.getAllowedApps().sorted().joinToString(",")}|" +
-            "${prefs.isQuietHoursEnabled()}|${prefs.isQuietHoursActiveNow()}|${prefs.getQuietHoursStart()}-${prefs.getQuietHoursEnd()}|" +
+            "${prefs.isQuietHoursEnabled()}|${prefs.isQuietHoursActiveNow()}|${prefs.isQuietHoursPaused()}|${prefs.getQuietHoursStart()}-${prefs.getQuietHoursEnd()}|" +
             "${prefs.getQuietHoursAllowedApps().sorted().joinToString(",")}"
         val typoSig = "${prefs.getFontScale()}|${prefs.isBoldText()}|${prefs.isBlockSystemSettingsEnabled()}|$hiddenSig|$parentalSig"
         val sig = "$themeSig|$typoSig|$layoutMode:${blocks.joinToString(",") { it.id }}|$rightSig"
@@ -933,6 +944,7 @@ class MainActivity : Activity() {
     companion object {
         private const val REQ_CALENDAR = 102
         private const val REQ_WRITE_CALENDAR = 106
+        private const val REQ_CALL_PHONE = 109
         private const val SYSTEM_TICK_MS = 20_000L
         private const val EXTRA_SURFACE_RECOVERY_STAGE = "com.neitl.EXTRA_SURFACE_RECOVERY_STAGE"
     }

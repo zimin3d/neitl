@@ -14,6 +14,7 @@ import com.neitl.launcher.R
 import com.neitl.launcher.data.BlockType
 import com.neitl.launcher.data.NoteItem
 import com.neitl.launcher.data.Prefs
+import com.neitl.launcher.ui.ThemeManager
 
 class NotesBlockController(
     private val ui: UiChrome,
@@ -60,7 +61,8 @@ class NotesBlockController(
             maxLines = 1
             imeOptions = EditorInfo.IME_ACTION_DONE
             inputType = InputType.TYPE_CLASS_TEXT
-            layoutParams = LinearLayout.LayoutParams(0, ui.dp(36), 1f)
+            minimumHeight = ui.dp(44)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
         val addNote = {
@@ -101,6 +103,7 @@ class NotesBlockController(
         val notes = prefs.getNotes()
         if (notes.isEmpty()) {
             container.addView(ui.makeMutedLine(ctx.getString(R.string.no_notes)))
+            ThemeManager.applyTypography(container, prefs.getFontScale(), prefs.isBoldText())
             return
         }
 
@@ -153,5 +156,6 @@ class NotesBlockController(
             row.addView(del)
             container.addView(row)
         }
+        ThemeManager.applyTypography(container, prefs.getFontScale(), prefs.isBoldText())
     }
 }
